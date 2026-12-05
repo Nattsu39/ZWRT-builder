@@ -15,6 +15,10 @@ on:
         description: "Publish firmware images to GitHub Releases"
         type: boolean
         default: true
+      publish_apk_repo:
+        description: "Compile configs/optional-packages.config (=m) and publish online APK repo to GitHub Pages"
+        type: boolean
+        default: true
       build_imagebuilder:
         description: "Also build OpenWrt ImageBuilder (adds ~1-2 min)"
         type: boolean
@@ -27,6 +31,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: build-firmware-${{ inputs.profile || 'zte_f7005mv3' }}
@@ -36,10 +42,11 @@ env:
   GH_REPO: ${{ github.repository }}
   ZWRT_REPO: https://github.com/fxfall/ZWRT.git
   ZWRT_DIR: /workdir/zwrt
+  PAGES_URL: https://nattsu39.github.io/ZWRT-builder
   CCACHE_SLOPPINESS: file_macro,locale,time_macros,pch_defines
   CCACHE_COMPRESS: "1"
   CCACHE_COMPRESSLEVEL: "6"
-  CCACHE_MAXSIZE: "2G"
+  CCACHE_MAXSIZE: "4G"
   CCACHE_BASEDIR: /workdir/zwrt
 
 jobs:
@@ -47,6 +54,8 @@ jobs:
     name: Build ${{ inputs.profile || 'zte_f7005mv3' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    outputs:
+      publish_apk_repo: ${{ steps.params.outputs.publish_apk_repo }}
 
     steps:
       - name: Checkout ZWRT-builder
@@ -59,6 +68,8 @@ jobs:
           ZWRT_REF="${{ inputs.zwrt_ref || 'master' }}"
           PUBLISH_RELEASE="${{ inputs.publish_release }}"
           [ -n "$PUBLISH_RELEASE" ] || PUBLISH_RELEASE="true"
+          PUBLISH_APK_REPO="${{ inputs.publish_apk_repo }}"
+          [ -n "$PUBLISH_APK_REPO" ] || PUBLISH_APK_REPO="true"
           BUILD_IB="${{ inputs.build_imagebuilder || false }}"
 
           CONFIG_FILE="configs/${PROFILE}.config"
@@ -67,9 +78,13 @@ jobs:
             exit 1
           fi
 
-          # Create effective config (optionally enabling ImageBuilder)
+          # Create effective config (base profile + optional =m packages + optional ImageBuilder)
           EFFECTIVE_CONFIG="/tmp/${PROFILE}.effective.config"
           cp "$CONFIG_FILE" "$EFFECTIVE_CONFIG"
+          if [ "$PUBLISH_APK_REPO" = "true" ] && [ -f "configs/optional-packages.config" ]; then
+            echo "" >> "$EFFECTIVE_CONFIG"
+            cat "configs/optional-packages.config" >> "$EFFECTIVE_CONFIG"
+          fi
           if [ "$BUILD_IB" = "true" ]; then
             echo "CONFIG_IB=y" >> "$EFFECTIVE_CONFIG"
           fi
@@ -78,6 +93,7 @@ jobs:
             echo "profile=${PROFILE}"
             echo "zwrt_ref=${ZWRT_REF}"
             echo "publish_release=${PUBLISH_RELEASE}"
+            echo "publish_apk_repo=${PUBLISH_APK_REPO}"
             echo "build_ib=${BUILD_IB}"
             echo "config_file=${EFFECTIVE_CONFIG}"
           } >> "$GITHUB_OUTPUT"
@@ -166,6 +182,19 @@ jobs:
             echo "hit=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Configure persistent APK signing key (no pre-configured feed URL in firmware)
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          if [ -n "$APK_SIGNING_KEY" ]; then
+            printf '%s\n' "$APK_SIGNING_KEY" > "$ZWRT_DIR/private-key.pem"
+            chmod 600 "$ZWRT_DIR/private-key.pem"
+            openssl ec -in "$ZWRT_DIR/private-key.pem" -pubout -out "$ZWRT_DIR/public-key.pem"
+            echo "[OK] Installed persistent APK signing key (private-key.pem + public-key.pem)."
+          else
+            echo "[WARN] APK_SIGNING_KEY secret not set; OpenWrt will generate an ephemeral key."
+          fi
+
       - name: Configure .config & prepare stamps
         run: |
           cp "${{ steps.params.outputs.config_file }}" "$ZWRT_DIR/.config"
@@ -226,7 +255,7 @@ jobs:
             gh release delete-asset toolchain-cache "$old" -R "$GH_REPO" -y || true
           done
 
-      - name: Compile firmware
+      - name: Compile firmware & optional APK packages
         run: |
           cd "$ZWRT_DIR"
           echo "=== Building firmware with $(($(nproc) + 1)) parallel jobs ==="
@@ -242,6 +271,23 @@ jobs:
         with:
           path: /workdir/zwrt/.ccache
           key: ccache-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.toolchain_key }}-${{ github.run_id }}
+
+      - name: Stage APK repository for GitHub Pages
+        if: steps.params.outputs.publish_apk_repo == 'true'
+        run: |
+          bash scripts/stage-apk-repo.sh \
+            "$ZWRT_DIR" \
+            /tmp/pages-site \
+            "$PAGES_URL" \
+            "${{ steps.params.outputs.profile }}" \
+            "${{ steps.meta.outputs.zwrt_sha }}" \
+            "${{ steps.meta.outputs.kernel_version }}"
+
+      - name: Upload GitHub Pages artifact (APK repository)
+        if: steps.params.outputs.publish_apk_repo == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/pages-site
 
       - name: Collect output firmware & checksums
         id: collect
@@ -296,6 +342,15 @@ jobs:
             echo "- **Linux Kernel**: \`${{ steps.meta.outputs.kernel_version }}\`"
             echo "- **Toolchain Cache Hit**: \`${{ steps.tc.outputs.hit }}\` (\`${{ steps.meta.outputs.toolchain_key }}\`)"
             echo "- **Workflow Run**: [${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+            if [ "${{ steps.params.outputs.publish_apk_repo }}" = "true" ]; then
+              echo "- **Online APK Repository** *(not pre-configured in firmware)*: ${PAGES_URL}/"
+              echo ""
+              echo "### 按需启用在线软件源（可选）"
+              echo '```sh'
+              echo "wget -qO /etc/apk/repositories.d/zwrt-builder.list ${PAGES_URL}/zwrt-builder.list"
+              echo "apk update"
+              echo '```'
+            fi
             echo ""
             if [ -s output/sha256sums.txt ]; then
               echo "### SHA256 Checksums"
@@ -319,6 +374,7 @@ jobs:
             echo "- **Upstream ZWRT**: \`${{ steps.meta.outputs.zwrt_short_sha }}\` (Linux \`${{ steps.meta.outputs.kernel_version }}\`)"
             echo "- **Toolchain Cache Hit**: \`${{ steps.tc.outputs.hit }}\` (\`${{ steps.meta.outputs.toolchain_key }}\`)"
             echo "- **Feeds Cache Hit**: \`${{ steps.feeds-cache.outputs.cache-hit || 'false' }}\`"
+            echo "- **Online APK Repo Published**: \`${{ steps.params.outputs.publish_apk_repo }}\` (${PAGES_URL}/)"
             echo "- **Release Tag**: \`${{ steps.collect.outputs.release_tag }}\`"
             echo ""
             echo "#### Output Files"
@@ -326,3 +382,16 @@ jobs:
             ls -lh output/
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-pages:
+    name: Deploy Online APK Repository (GitHub Pages)
+    needs: build
+    if: needs.build.outputs.publish_apk_repo == 'true'
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy APK repository to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
