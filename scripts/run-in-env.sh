@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Run a build command inside the prebuilt Docker build environment (with identical host
+# UID:GID and identical /workdir, /tmp, and GITHUB_WORKSPACE paths), or directly on host
+# when USE_DOCKER != true.
+#
+# Usage:
+#   run-in-env.sh "<bash command string>"
+
+CMD="${1:?Usage: run-in-env.sh <command>}"
+WORKDIR="${RUN_WORKDIR:-${ZWRT_DIR:-/workdir/zwrt}}"
+
+if [ "${USE_DOCKER:-false}" = "true" ]; then
+  : "${BUILD_IMAGE:?Missing BUILD_IMAGE}"
+  mkdir -p /workdir/.home
+  DOCKER_ARGS=(
+    --rm
+    --user "$(id -u):$(id -g)"
+    -v /etc/passwd:/etc/passwd:ro
+    -v /etc/group:/etc/group:ro
+    -v /workdir:/workdir
+    -v /tmp:/tmp
+    -w "$WORKDIR"
+    -e HOME=/workdir/.home
+    -e LANG=C.UTF-8
+    -e LC_ALL=C.UTF-8
+    -e TZ=UTC
+    -e ZWRT_DIR="${ZWRT_DIR:-/workdir/zwrt}"
+    -e CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-}"
+    -e CCACHE_COMPRESS="${CCACHE_COMPRESS:-}"
+    -e CCACHE_COMPRESSLEVEL="${CCACHE_COMPRESSLEVEL:-}"
+    -e CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-}"
+    -e CCACHE_BASEDIR="${CCACHE_BASEDIR:-/workdir/zwrt}"
+  )
+  if [ -n "${GITHUB_WORKSPACE:-}" ] && [ -d "${GITHUB_WORKSPACE}" ]; then
+    DOCKER_ARGS+=(-v "${GITHUB_WORKSPACE}:${GITHUB_WORKSPACE}" -e "GITHUB_WORKSPACE=${GITHUB_WORKSPACE}")
+  fi
+  exec docker run "${DOCKER_ARGS[@]}" "$BUILD_IMAGE" bash -euo pipefail -c "$CMD"
+else
+  cd "$WORKDIR"
+  exec bash -euo pipefail -c "$CMD"
+fi

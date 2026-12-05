@@ -43,18 +43,21 @@
 
 ## 高速与模块隔离架构
 
-1. **硬件同构分组并行（兼顾速度与严格驱动隔离）**
+1. **预构建 Docker 编译环境（GHCR + `zstd` 分层压缩）**
+   - `docker/Dockerfile` 基于 `ubuntu:24.04` 预装全部 OpenWrt / Linux 7.3 / ZWRT 编译依赖（并在镜像构建时做 `gcc`/`clang`/`dtc`/`perl`/`python3` 自检），由 `build-docker-env.yml` 推送至 `ghcr.io/nattsu39/zwrt-build-env:ubuntu24.04`。
+   - Runner 先清理宿主机冗余 SDK 释放 ~35 GB 空间，再拉取预构建镜像（约 10–15 秒，省去每个并行 Job 1.5–2.5 分钟的 `apt` 安装与软件源抖动）；容器采用宿主机 `UID:GID` 与相同的 `/workdir/zwrt` 路径挂载，**与预编译工具链缓存 100% 兼容且无 root 权限问题**；若镜像尚未拉通则自动平滑回退到宿主机 `apt` 安装。
+2. **硬件同构分组并行（兼顾速度与严格驱动隔离）**
    - `target=all` 时自动拆分为最多 **5 个并行 Job**（而非 18 次重复编内核，也绝不混编导致驱动污染）：
      1. `pon-nowifi`：Multi-profile 一次编出 6 款无 Wi-Fi 光猫（含 `zte_f7005mv3`）并发布在线 APK 源；
      2. `zte_zxslc-sr1010` & `zte_zxslc-sr1010-max`：两款 DSA 路由各自独立构建，严格隔离 PON 驱动与 `sr1010-max` 排除的双槽叠加层；
      3. `pon-wifi-mt76`：Multi-profile 一次编出 5 款无线光猫的开源 `mt76` 固件；
      4. `pon-wifi-mtwifi`：Multi-profile 一次编出 5 款无线光猫的闭源 `mtwifi` 固件。
-2. **工具链单次预构建 + 全局复用**
+3. **工具链单次预构建 + 全局复用**
    - 所有 13 款机型与双无线驱动共享同一份 `staging_dir/{host,toolchain-*}` 预编译工具链缓存（持久化在 `toolchain-cache` prerelease，~156 MB）。
    - `ensure-toolchain` 前置步骤保证仅在缓存未命中时构建并上传一次工具链，避免多 Job 重复编译。
-3. **多级增量缓存**
+4. **多级增量缓存**
    - `feeds/`、`dl/`（排除 `dl/go-mod-cache`）、`ccache`（4 GiB + `zstd` + 跨 Scope 回退复用）、OpenWrt Go 缓存（`tmp/go-build` + `dl/go-mod-cache`）。
-4. **精简固件 + GitHub Pages 门户与在线 APK 软件源（不预置进固件）**
+5. **精简固件 + GitHub Pages 门户与在线 APK 软件源（不预置进固件）**
    - `configs/optional-packages.config` 中的扩展包以 `=m` 编译并部署至 **https://nattsu39.github.io/ZWRT-builder/**。
    - Pages 首页同时集成：
      - **版本状态卡片**：展示当前编译的 `fxfall/ZWRT` Commit SHA、远程 `fxfall/ZWRT@master` 最新 Commit SHA（实时检测是否落后）以及当前 `ZWRT-builder` 工作流 Commit SHA；
@@ -69,8 +72,11 @@
 ```text
 .
 ├── .github/workflows/
+│   ├── build-docker-env.yml # 预构建 Ubuntu 24.04 x86_64 Docker 编译环境（推送至 GHCR）
 │   ├── build-firmware.yml   # 全机型 / 单机型 / 双无线驱动主编译与发布流水线
 │   └── build-toolchain.yml  # 工具链缓存独立构建 / 每周巡检流水线
+├── docker/
+│   └── Dockerfile           # 预装全部 ZWRT 编译依赖的 Docker 环境定义
 ├── configs/
 │   ├── devices.json             # 全部 13 款 ZWRT 设备元数据与分组注册表
 │   ├── common.config            # 公共 CI 加速选项（DEVEL/CCACHE/AUTOREMOVE/BPF_TOOLCHAIN_HOST）
@@ -83,7 +89,10 @@
     ├── gen-config.sh        # 按单机/多机/无线驱动动态拼装有效 .config
     ├── collect-artifacts.sh # 调用 pack-firmware.py 打包单设备 .zip 并输出汇总校验
     ├── pack-firmware.py     # 将单设备（或单无线驱动）的 bin/itb/buildinfo 二次打包为单个 .zip
-    ├── setup-host.sh        # 清理磁盘 + 安装精简 Ubuntu 24.04 编译依赖
+    ├── free-disk.sh         # 清理 Runner 冗余 SDK 释放 ~35 GB 磁盘
+    ├── prepare-build-env.sh # 释放磁盘并拉取 GHCR Docker 编译镜像（失败自动回退 setup-host.sh）
+    ├── run-in-env.sh        # 以宿主机 UID:GID 在 Docker 容器（或回退宿主机）内执行编译命令
+    ├── setup-host.sh        # 宿主机 apt 依赖安装（Docker 不可用时的兜底方案）
     ├── compute-keys.sh      # 计算确定性缓存 Key
     ├── toolchain-cache.sh   # 工具链打包、解压与 stamp 时间戳同步
     ├── stage-apk-repo.sh    # 汇总 .apk 与 packages.adb 并调用 Pages 站点生成器
@@ -137,4 +146,18 @@ gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder --ref dev -f target=
 # 查看构建历史与已发布固件
 gh run list -R Nattsu39/ZWRT-builder
 gh release list -R Nattsu39/ZWRT-builder
+```
+
+## 本地复用预构建 Docker 编译环境
+
+```bash
+# 拉取预构建镜像并在本地 ZWRT 源码目录中启动交互式编译环境
+docker pull ghcr.io/nattsu39/zwrt-build-env:ubuntu24.04
+docker run --rm -it \
+  --user "$(id -u):$(id -g)" \
+  -v /etc/passwd:/etc/passwd:ro \
+  -v /etc/group:/etc/group:ro \
+  -v "$PWD:/workdir/zwrt" \
+  -w /workdir/zwrt \
+  ghcr.io/nattsu39/zwrt-build-env:ubuntu24.04 bash
 ```

@@ -1,22 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== Disk space before cleanup ==="
-df -h /
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-echo "=== Freeing disk space on GitHub Actions x86_64 runner ==="
-sudo rm -rf \
-  /usr/share/dotnet \
-  /usr/local/lib/android \
-  /opt/ghc \
-  /opt/hostedtoolcache/CodeQL \
-  /usr/local/share/boost \
-  /usr/local/.ghcup
+if [ "${1:-}" != "--skip-disk-clean" ]; then
+  bash "${SCRIPT_DIR}/free-disk.sh"
+fi
 
-echo "=== Disk space after cleanup ==="
-df -h /
-
-echo "=== Installing Ubuntu 24.04 x86_64 build dependencies ==="
+echo "=== Installing Ubuntu 24.04 x86_64 build dependencies (host fallback) ==="
 export DEBIAN_FRONTEND=noninteractive
 sudo apt-get update -y
 sudo apt-get install -y --no-install-recommends \
