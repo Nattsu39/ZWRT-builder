@@ -21,8 +21,9 @@ FEEDS_HASH="$(sha256sum "$ZWRT_DIR/feeds.conf.default" | cut -c1-16)"
 KERNEL_HASH="$(printf '%s' "$KERNEL_BLOB" | sha256sum | cut -c1-12)"
 
 # Extract host-tools-affecting config flags so toolchain cache always matches tools_enabled stamp
+# (Note: CONFIG_IB does not affect tools/ or toolchain/, so it is intentionally excluded)
 TOOLS_FLAGS_HASH="$(
-  grep -E '^CONFIG_(DEVEL|CCACHE|SDK|IB|USE_MOLD|BPF_TOOLCHAIN|BUILD_ALL_HOST_TOOLS|TARGET_INITRAMFS_COMPRESSION|GCC_|MUSL|GLIBC)' "$CONFIG_FILE" \
+  grep -E '^CONFIG_(DEVEL|CCACHE|SDK|USE_MOLD|BPF_TOOLCHAIN|BUILD_ALL_HOST_TOOLS|TARGET_INITRAMFS_COMPRESSION|GCC_|MUSL|GLIBC)' "$CONFIG_FILE" \
     | sort \
     | sha256sum \
     | cut -c1-12

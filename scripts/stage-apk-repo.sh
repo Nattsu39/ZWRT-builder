@@ -70,16 +70,23 @@ INDEX_HTML="$SITE_DIR/index.html"
     th, td { border: 1px solid #d0d7de; padding: .5rem .75rem; text-align: left; }
     th { background: #f6f8fa; }
     .meta { color: #57606a; font-size: .95rem; }
+    .notice { background: #fff8c5; border: 1px solid #d4a72c; border-radius: 6px; padding: .75rem 1rem; margin: 1rem 0; }
   </style>
 </head>
 <body>
   <h1>ZWRT-builder APK Software Repository</h1>
   <p class="meta">
-    Profile: <code>${PROFILE}</code> &middot;
+    Built From: <code>${PROFILE}</code> &middot;
     Upstream ZWRT: <a href="https://github.com/fxfall/ZWRT/commit/${ZWRT_SHA}"><code>${SHORT_SHA}</code></a> &middot;
     Linux: <code>${KERNEL_VER}</code> &middot;
     Updated: <code>${BUILD_TIME}</code>
   </p>
+
+  <div class="notice">
+    <strong>实机测试声明：</strong>维护者本人<strong>仅持有并实测过 ZTE ZXHN F7005MV3 (<code>zte_f7005mv3</code>)</strong>。
+    本仓库也提供其他 ZWRT 机型的自动云编译固件（含开源 <code>mt76</code> 与闭源 <code>mtwifi</code> 无线驱动版本），但均为未实机验证构建。
+    另外，闭源 <code>mtwifi</code> 固件因内核 Kconfig 差异具有不同的 <code>vermagic</code>，本源中的 <code>kmod-*</code> 仅保证与标准/无 <code>mtwifi</code> 内核兼容（纯用户态/LuCI 包通用）。
+  </div>
 
   <h2>按需添加软件源（固件默认未预置）</h2>
   <p>在设备 SSH 终端执行以下命令即可启用本软件源（本流水线固件已内置对应签名公钥 <code>/etc/apk/keys/public-key.pem</code>）：</p>
