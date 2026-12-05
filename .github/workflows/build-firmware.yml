@@ -562,7 +562,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [plan, build]
-    if: needs.plan.outputs.publish_release == 'true' && needs.build.result == 'success'
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.publish_release == 'true' && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
 
