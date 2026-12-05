@@ -1,39 +1,96 @@
 # ZWRT-builder
 
-面向 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)（ImmortalWrt 25.12 + Linux 7.3.7，中兴 ZX279133 平台）的高速 GitHub Actions 云编译仓库，默认针对 **ZTE ZXHN F7005MV3 (`zte_f7005mv3`)** 优化，使用 `ubuntu-24.04` (x86_64) Runner。
+面向 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)（ImmortalWrt 25.12 + Linux 7.3.7，中兴 ZX279133 / ZX279132 平台）的高速 GitHub Actions 云编译仓库，使用 `ubuntu-24.04` (x86_64) Runner，支持 **全部 13 款 ZWRT 机型** 以及 MT7916 无线机型的 **开源 `mt76` / 闭源 `mtwifi` 双驱动** 构建。
 
-## 加速与精简架构
+> [!IMPORTANT]
+> **维护者实机持有声明（请务必阅读）**
+> - 维护者本人**仅持有并实机测试过 `ZTE ZXHN F7005MV3` (`zte_f7005mv3`) 一款设备**。
+> - 其余 12 款机型（含 SR1010 系列路由、其他无 Wi-Fi 光猫、以及全部 5 款 MT7916 Wi-Fi 6 光猫的开源 `mt76` / 闭源 `mtwifi` 固件）均严格按照上游 `fxfall/ZWRT` 的官方板型与驱动方案自动云编译产出，**维护者无对应真机、未经实机验证**。
+> - 刷写非 `zte_f7005mv3` 固件前，请务必查阅上游 [`docs/README.md`](https://github.com/fxfall/ZWRT/blob/master/docs/README.md) 做好原厂闪存/校准分区备份并确认 TTL 救砖方式。
 
-1. **工具链独立分层缓存（最大提速项）**
-   - 将 `staging_dir/host` 与 `staging_dir/toolchain-*` 用多线程 `zstd` 打包后持久化在固定 prerelease `toolchain-cache` 中（不占用 `actions/cache` 10 GB 配额，也不会 7 天失效）。
-   - 缓存 Key 基于上游 `tools/`、`toolchain/`、`target/linux/generic/kernel-7.3` 的 Git 内容哈希与工具链相关 `.config` 选项生成；统一使用固定路径 `/workdir/zwrt`，还原后自动刷新 OpenWrt top-level stamp 跳过 30+ 分钟的工具链编译。
-2. **多级增量缓存**
-   - `feeds/` 按 `feeds.conf.default` 哈希缓存（命中后跳过 4 个 feed 仓库克隆）。
-   - `dl/` 源码包缓存 + `make download -j$(($(nproc)*2))` 并发拉取。
-   - 原生启用 `CONFIG_CCACHE=y`（`CCACHE_MAXSIZE=4G` + `zstd` 压缩 + `CCACHE_SLOPPINESS` 调优），内核与用户态包增量编译约 **9–14 分钟**。
-3. **精简固件 + 在线 APK 可选软件源（不预置进固件）**
-   - 所有可选扩展包在 `configs/optional-packages.config` 中以 `=m` 编译为独立 `.apk` 并通过 GitHub Pages 发布到 **https://nattsu39.github.io/ZWRT-builder/**，**不打入固件 SquashFS，也不在固件中预置软件源**。
-   - 使用 GitHub Secret `APK_SIGNING_KEY` 持久化 EC 签名密钥，跨次编译保持公钥一致（公钥自动打包在固件 `/etc/apk/keys/public-key.pem`，同时发布于 Pages 根目录）。
-4. **避坑配置**
-   - 强制启用 `CONFIG_BPF_TOOLCHAIN_HOST=y`，即便后续勾选 `dae`、`mcfast` 等 eBPF 包也复用宿主机 `clang`/`llvm`，避免从零编译 `llvm-bpf`。
-   - 启用 `CONFIG_AUTOREMOVE=y` 而非 `CONFIG_BUILDBOT=y`（避免连带编译数百个无关内核模块）。
+---
+
+## 支持的全部 13 款 ZWRT 设备
+
+| 分类 | Target Profile | 机型名称 | 无线驱动支持 | 维护者实测状态 | 备注 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **无 Wi-Fi 光猫**<br>(`pon-nowifi`) | **`zte_f7005mv3`** | **ZTE ZXHN F7005MV3** | 无 | **已自持实测（默认目标）** | 16M `kernel` + 233M UBI |
+| | `star_sg350h` | STAR SG350H *(兼容 SG351 / SG350 v1.1)* | 无 | 无真机 / 未实测 | `zxboot` 32M FIT + 211M UBI |
+| | `cmdc_hx5-9salite` | CMDC HX5-9saLite *(OEM F627 V6.0)* | 无 | 无真机 / 未实测 | `zxboot` 32M FIT (`conf@00180491`) + 211M UBI |
+| | `skyworth_sk-d840n` | Skyworth SK-D840N *(移动)* | 无 | 无真机 / 未实测 | `zxboot` 32M FIT (`conf@133`) + 196M UBI |
+| | `zte_f7015tv3` | ZTE ZXHN F7015TV3 | 无 | 无真机 / 未实测 | 16M `kernel` + 230M UBI |
+| | `zte_f7015uv3b` | ZTE ZXHN F7015UV3b *(联通)* | 无 | 无真机 / 未实测 | 16M `kernel` + 216M UBI |
+| **DSA 路由器**<br>(`routers`) | `zte_zxslc-sr1010` | ZTE ZXSLC SR1010 *(原厂双槽)* | 无 | 无真机 / 未实测 | RTL8372N DSA，保留原厂双槽 + 共享叠加层 |
+| | `zte_zxslc-sr1010-max` | ZTE ZXSLC SR1010 Max *(单槽 UBI)* | 无 | 无真机 / 未实测 | RTL8372N DSA，16M `kernel` + 106M UBI |
+| **Wi-Fi 6 光猫**<br>(`pon-wifi`) | `zte_g7615` | ZTE ZXHN G7615 *(ZX279132)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 上游暂缓 `sysupgrade.bin`，仅产 `initramfs.itb` |
+| | `zte_g7615av5` | ZTE ZXHN G7615AV5 *(FTTR 主网关)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 上行 Combo PON，暂不含 FTTR mini-OLT |
+| | `skyworth_sk-d849n-cu` | Skyworth SK-D849N CU *(联通)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 22M `kernel` + 224M UBI |
+| | `zte_f7615uv3b` | ZTE ZXHN F7615UV3b *(联通 FTTR)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 暂不含 FTTR mini-OLT |
+| | `zte_g7615v2` | ZTE ZXHN G7615V2 *(联通 FTTR)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 暂不含 FTTR mini-OLT |
+
+### 无线双驱动与单文件二次打包说明
+
+- **每个设备（或无线驱动变体）在 GitHub Release 中仅提供单个 `.zip` 整合包**：
+  - 无 Wi-Fi 设备：`zwrt-<profile>-<short_sha>.zip`（如 `zwrt-zte_f7005mv3-9c7a7060.zip`）
+  - 无线设备开源 `mt76`：`zwrt-<profile>-mt76-<short_sha>.zip`
+  - 无线设备闭源 `mtwifi`：`zwrt-<profile>-mtwifi-<short_sha>.zip`
+  - 解压后包含：`*-squashfs-sysupgrade.bin`（`zte_g7615` 除外）、`*-initramfs.itb`、`sha256sums.txt`、`README.txt` 与 `buildinfo/`。
+- **两种无线驱动在内核层互斥**，本流水线通过 `wifi_driver` 参数支持单独编译或并行同时出包：
+  - **开源 `mt76`**（`configs/wifi-mt76.config`）：`kmod-mt7915e` + `kmod-mt7916-firmware` + `wpad-openssl` + `zte-mtwifi-support`。
+  - **闭源 `mtwifi`**（`configs/wifi-mtwifi.config`）：`kmod-zte-mt7916-mtwifi` + `zte-mtwifi-support` + `luci-app-zte-mtwifi` + `luci-i18n-zte-mtwifi-zh-cn`。
+
+---
+
+## 高速与模块隔离架构
+
+1. **硬件同构分组并行（兼顾速度与严格驱动隔离）**
+   - `target=all` 时自动拆分为最多 **5 个并行 Job**（而非 18 次重复编内核，也绝不混编导致驱动污染）：
+     1. `pon-nowifi`：Multi-profile 一次编出 6 款无 Wi-Fi 光猫（含 `zte_f7005mv3`）并发布在线 APK 源；
+     2. `zte_zxslc-sr1010` & `zte_zxslc-sr1010-max`：两款 DSA 路由各自独立构建，严格隔离 PON 驱动与 `sr1010-max` 排除的双槽叠加层；
+     3. `pon-wifi-mt76`：Multi-profile 一次编出 5 款无线光猫的开源 `mt76` 固件；
+     4. `pon-wifi-mtwifi`：Multi-profile 一次编出 5 款无线光猫的闭源 `mtwifi` 固件。
+2. **工具链单次预构建 + 全局复用**
+   - 所有 13 款机型与双无线驱动共享同一份 `staging_dir/{host,toolchain-*}` 预编译工具链缓存（持久化在 `toolchain-cache` prerelease，~156 MB）。
+   - `ensure-toolchain` 前置步骤保证仅在缓存未命中时构建并上传一次工具链，避免多 Job 重复编译。
+3. **多级增量缓存**
+   - `feeds/`、`dl/`（排除 `dl/go-mod-cache`）、`ccache`（4 GiB + `zstd` + 跨 Scope 回退复用）、OpenWrt Go 缓存（`tmp/go-build` + `dl/go-mod-cache`）。
+4. **精简固件 + GitHub Pages 门户与在线 APK 软件源（不预置进固件）**
+   - `configs/optional-packages.config` 中的扩展包以 `=m` 编译并部署至 **https://nattsu39.github.io/ZWRT-builder/**。
+   - Pages 首页同时集成：
+     - **版本状态卡片**：展示当前编译的 `fxfall/ZWRT` Commit SHA、远程 `fxfall/ZWRT@master` 最新 Commit SHA（实时检测是否落后）以及当前 `ZWRT-builder` 工作流 Commit SHA；
+     - **最新固件下载列表**：自动汇总所有 GitHub Releases 中各机型（及无线 `mt76`/`mtwifi` 变体）的最新 `sysupgrade.bin` / `initramfs.itb` 直链；
+     - **可搜索包目录树**：按目录结构展开所有 `.apk` 与 `packages.adb`，支持关键词筛选、复制直链与**单包直接下载**（每个 Feed 子目录亦生成静态 `index.html` 防 404）。
+   - 仅从标准/无 `mtwifi` 内核任务发布在线源（保证 `kmod-*` 与 `zte_f7005mv3` 的 Linux 7.3.7 `vermagic` 完全匹配）。
+
+---
 
 ## 目录结构
 
 ```text
 .
 ├── .github/workflows/
-│   ├── build-firmware.yml   # 主固件编译、Release 发布与 GitHub Pages APK 源部署
+│   ├── build-firmware.yml   # 全机型 / 单机型 / 双无线驱动主编译与发布流水线
 │   └── build-toolchain.yml  # 工具链缓存独立构建 / 每周巡检流水线
 ├── configs/
-│   ├── zte_f7005mv3.config       # F7005MV3 核心配置（仅写入需要打进固件的 =y 包）
-│   └── optional-packages.config  # 可选扩展包清单（全部 =m，仅发布到在线 APK 源）
+│   ├── devices.json             # 全部 13 款 ZWRT 设备元数据与分组注册表
+│   ├── common.config            # 公共 CI 加速选项（DEVEL/CCACHE/AUTOREMOVE/BPF_TOOLCHAIN_HOST）
+│   ├── zte_f7005mv3.config      # 维护者主力机型 F7005MV3 独立种子配置
+│   ├── wifi-mt76.config         # MT7916 开源 mt76 驱动配置片段
+│   ├── wifi-mtwifi.config       # MT7916 闭源 mtwifi 驱动配置片段
+│   └── optional-packages.config # 在线 APK 源可选包清单（全部 =m）
 └── scripts/
+    ├── plan-matrix.py       # 解析 target/wifi_driver 并生成隔离编译矩阵
+    ├── gen-config.sh        # 按单机/多机/无线驱动动态拼装有效 .config
+    ├── collect-artifacts.sh # 调用 pack-firmware.py 打包单设备 .zip 并输出汇总校验
+    ├── pack-firmware.py     # 将单设备（或单无线驱动）的 bin/itb/buildinfo 二次打包为单个 .zip
     ├── setup-host.sh        # 清理磁盘 + 安装精简 Ubuntu 24.04 编译依赖
     ├── compute-keys.sh      # 计算确定性缓存 Key
     ├── toolchain-cache.sh   # 工具链打包、解压与 stamp 时间戳同步
-    └── stage-apk-repo.sh    # 汇总 .apk 与 packages.adb 并生成 Pages 索引页
+    ├── stage-apk-repo.sh    # 汇总 .apk 与 packages.adb 并调用 Pages 站点生成器
+    └── build-pages-site.py  # 生成 Pages 首页（最新固件、编译/远程 SHA、可搜索包目录树与子目录页）
 ```
+
+---
 
 ## 设备端按需使用在线 APK 软件源
 
@@ -47,21 +104,35 @@ apk update
 apk add luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn
 ```
 
-如需临时移除软件源，直接删除 `/etc/apk/repositories.d/zwrt-builder.list` 即可。
+> 闭源 `mtwifi` 固件因内核配置不同，仅建议从在线源安装纯用户态/LuCI 包，避免安装 `kmod-*` 内核模块。
+
+---
 
 ## 使用方式（`gh` CLI）
 
 ```bash
-# 触发 F7005MV3 编译并同步发布在线 APK 软件源
+# 1. 默认：编译维护者自持主力机型 F7005MV3 并更新在线 APK 软件源
 gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder
 
-# 自定义参数（例如仅出固件、不发布在线软件源）
+# 2. 一键并行编译全部 13 款 ZWRT 机型（无线机型同时产出开源 mt76 + 闭源 mtwifi）
 gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder \
-  -f profile=zte_f7005mv3 \
-  -f zwrt_ref=master \
-  -f publish_release=true \
-  -f publish_apk_repo=false \
-  -f build_imagebuilder=false
+  -f target=all \
+  -f wifi_driver=both
+
+# 3. 单独编译某款无线机型（可选 both / mt76 / mtwifi / none）
+gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder \
+  -f target=zte_g7615av5 \
+  -f wifi_driver=both \
+  -f publish_apk_repo=false
+
+# 4. 仅批量编译 5 款无线光猫的开源 mt76 固件
+gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder \
+  -f target=pon-wifi \
+  -f wifi_driver=mt76 \
+  -f publish_apk_repo=false
+
+# 5. 在 dev 分支测试触发
+gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder --ref dev -f target=zte_f7005mv3
 
 # 查看构建历史与已发布固件
 gh run list -R Nattsu39/ZWRT-builder
