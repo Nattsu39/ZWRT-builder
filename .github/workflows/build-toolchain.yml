@@ -1,0 +1,144 @@
+name: Build Toolchain Cache (x86_64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      zwrt_ref:
+        description: "Upstream fxfall/ZWRT branch, tag, or commit SHA"
+        type: string
+        default: "master"
+      force_rebuild:
+        description: "Rebuild even if toolchain cache already exists"
+        type: boolean
+        default: false
+  schedule:
+    # Weekly check (Sunday 02:00 UTC) to keep toolchain cache warm when upstream updates tools/toolchain/kernel
+    - cron: "0 2 * * 0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-toolchain-x86_64
+  cancel-in-progress: false
+
+env:
+  ZWRT_REPO: https://github.com/fxfall/ZWRT.git
+  ZWRT_DIR: /workdir/zwrt
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros,pch_defines
+  CCACHE_COMPRESS: "1"
+  CCACHE_COMPRESSLEVEL: "6"
+  CCACHE_MAXSIZE: "2G"
+  CCACHE_BASEDIR: /workdir/zwrt
+
+jobs:
+  toolchain:
+    name: Build & Publish ZWRT Toolchain Cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout ZWRT-builder
+        uses: actions/checkout@v4
+
+      - name: Clone upstream fxfall/ZWRT (shallow)
+        env:
+          ZWRT_REF: ${{ inputs.zwrt_ref || 'master' }}
+        run: |
+          sudo mkdir -p /workdir
+          sudo chown "$(id -u):$(id -g)" /workdir
+          git clone --depth=1 --branch "$ZWRT_REF" "$ZWRT_REPO" "$ZWRT_DIR" || {
+            git clone --depth=1 "$ZWRT_REPO" "$ZWRT_DIR"
+            git -C "$ZWRT_DIR" fetch --depth=1 origin "$ZWRT_REF"
+            git -C "$ZWRT_DIR" checkout FETCH_HEAD
+          }
+
+      - name: Compute cache keys
+        id: meta
+        run: bash scripts/compute-keys.sh "$ZWRT_DIR" configs/zte_f7005mv3.config
+
+      - name: Check existing toolchain release asset
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLCHAIN_KEY: ${{ steps.meta.outputs.toolchain_key }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild || false }}
+        run: |
+          ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
+          if [ "$FORCE_REBUILD" = "true" ]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Force rebuild requested for ${ASSET}"
+            exit 0
+          fi
+          if gh release view toolchain-cache --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$ASSET"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "[OK] Toolchain cache ${ASSET} already exists — skipping build."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "[INFO] Toolchain cache ${ASSET} not found — will build."
+          fi
+
+      - name: Prepare host runner (free disk + install deps)
+        if: steps.check.outputs.exists != 'true'
+        run: bash scripts/setup-host.sh
+
+      - name: Restore dl/ cache
+        if: steps.check.outputs.exists != 'true'
+        uses: actions/cache@v4
+        with:
+          path: /workdir/zwrt/dl
+          key: dl-toolchain-${{ steps.meta.outputs.toolchain_key }}
+          restore-keys: |
+            dl-toolchain-
+            dl-
+
+      - name: Configure and compile tools + toolchain
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          cp configs/zte_f7005mv3.config "$ZWRT_DIR/.config"
+          cd "$ZWRT_DIR"
+          make defconfig
+          make prereq
+          make tools/download toolchain/download -j$(($(nproc) * 2))
+          make tools/install -j$(($(nproc) + 1)) || make tools/install -j1 V=s
+          make toolchain/install -j$(($(nproc) + 1)) || make toolchain/install -j1 V=s
+
+      - name: Pack & upload toolchain cache to GitHub Release
+        if: steps.check.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLCHAIN_KEY: ${{ steps.meta.outputs.toolchain_key }}
+        run: |
+          ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
+          TARBALL="/tmp/${ASSET}"
+          bash scripts/toolchain-cache.sh pack "$ZWRT_DIR" "$TARBALL"
+
+          if ! gh release view toolchain-cache >/dev/null 2>&1; then
+            gh release create toolchain-cache \
+              --prerelease \
+              --title "Prebuilt Toolchain Cache" \
+              --notes "Automated tools & toolchain cache for ZWRT (ZX279133, Ubuntu 24.04 x86_64)."
+          fi
+
+          gh release upload toolchain-cache "$TARBALL" --clobber
+
+          # Prune older toolchain cache assets, keeping the latest 2
+          mapfile -t OLD_ASSETS < <(
+            gh release view toolchain-cache --json assets \
+              --jq '.assets | map(select(.name | startswith("toolchain-tc-ubuntu2404-x86_64-"))) | sort_by(.updatedAt) | reverse | .[2:] | .[].name'
+          )
+          for old in "${OLD_ASSETS[@]}"; do
+            [ -n "$old" ] || continue
+            echo "Pruning outdated cache asset: $old"
+            gh release delete-asset toolchain-cache "$old" -y || true
+          done
+
+      - name: Write job summary
+        run: |
+          {
+            echo "### ZWRT Toolchain Cache Summary"
+            echo "- **Runner**: \`ubuntu-24.04\` (x86_64)"
+            echo "- **Upstream ZWRT**: \`${{ steps.meta.outputs.zwrt_short_sha }}\` (Linux \`${{ steps.meta.outputs.kernel_version }}\`)"
+            echo "- **Toolchain Key**: \`${{ steps.meta.outputs.toolchain_key }}\`"
+            echo "- **Already Cached**: \`${{ steps.check.outputs.exists }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

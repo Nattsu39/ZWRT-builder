@@ -1,0 +1,293 @@
+name: Build ZWRT Firmware (x86_64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Target board profile (matches configs/<profile>.config)"
+        type: string
+        default: "zte_f7005mv3"
+      zwrt_ref:
+        description: "Upstream fxfall/ZWRT branch, tag, or commit SHA"
+        type: string
+        default: "master"
+      publish_release:
+        description: "Publish firmware images to GitHub Releases"
+        type: boolean
+        default: true
+      build_imagebuilder:
+        description: "Also build OpenWrt ImageBuilder (adds ~1-2 min)"
+        type: boolean
+        default: false
+  push:
+    branches:
+      - main
+    paths:
+      - "configs/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-firmware-${{ inputs.profile || 'zte_f7005mv3' }}
+  cancel-in-progress: false
+
+env:
+  ZWRT_REPO: https://github.com/fxfall/ZWRT.git
+  ZWRT_DIR: /workdir/zwrt
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros,pch_defines
+  CCACHE_COMPRESS: "1"
+  CCACHE_COMPRESSLEVEL: "6"
+  CCACHE_MAXSIZE: "2G"
+  CCACHE_BASEDIR: /workdir/zwrt
+
+jobs:
+  build:
+    name: Build ${{ inputs.profile || 'zte_f7005mv3' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+
+    steps:
+      - name: Checkout ZWRT-builder
+        uses: actions/checkout@v4
+
+      - name: Resolve build parameters
+        id: params
+        run: |
+          PROFILE="${{ inputs.profile || 'zte_f7005mv3' }}"
+          ZWRT_REF="${{ inputs.zwrt_ref || 'master' }}"
+          PUBLISH_RELEASE="${{ inputs.publish_release }}"
+          [ -n "$PUBLISH_RELEASE" ] || PUBLISH_RELEASE="true"
+          BUILD_IB="${{ inputs.build_imagebuilder || false }}"
+
+          CONFIG_FILE="configs/${PROFILE}.config"
+          if [ ! -f "$CONFIG_FILE" ]; then
+            echo "ERROR: Config file $CONFIG_FILE not found!" >&2
+            exit 1
+          fi
+
+          # Create effective config (optionally enabling ImageBuilder)
+          EFFECTIVE_CONFIG="/tmp/${PROFILE}.effective.config"
+          cp "$CONFIG_FILE" "$EFFECTIVE_CONFIG"
+          if [ "$BUILD_IB" = "true" ]; then
+            echo "CONFIG_IB=y" >> "$EFFECTIVE_CONFIG"
+          fi
+
+          {
+            echo "profile=${PROFILE}"
+            echo "zwrt_ref=${ZWRT_REF}"
+            echo "publish_release=${PUBLISH_RELEASE}"
+            echo "build_ib=${BUILD_IB}"
+            echo "config_file=${EFFECTIVE_CONFIG}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare host runner (free disk + install deps)
+        run: bash scripts/setup-host.sh
+
+      - name: Clone upstream fxfall/ZWRT (shallow)
+        env:
+          ZWRT_REF: ${{ steps.params.outputs.zwrt_ref }}
+        run: |
+          sudo mkdir -p /workdir
+          sudo chown "$(id -u):$(id -g)" /workdir
+          git clone --depth=1 --branch "$ZWRT_REF" "$ZWRT_REPO" "$ZWRT_DIR" || {
+            git clone --depth=1 "$ZWRT_REPO" "$ZWRT_DIR"
+            git -C "$ZWRT_DIR" fetch --depth=1 origin "$ZWRT_REF"
+            git -C "$ZWRT_DIR" checkout FETCH_HEAD
+          }
+
+      - name: Compute deterministic cache keys
+        id: meta
+        run: bash scripts/compute-keys.sh "$ZWRT_DIR" "${{ steps.params.outputs.config_file }}"
+
+      - name: Restore feeds/ cache
+        id: feeds-cache
+        uses: actions/cache@v4
+        with:
+          path: /workdir/zwrt/feeds
+          key: feeds-${{ steps.meta.outputs.feeds_hash }}
+
+      - name: Update and install feeds
+        run: |
+          cd "$ZWRT_DIR"
+          if [ "${{ steps.feeds-cache.outputs.cache-hit }}" != "true" ]; then
+            ./scripts/feeds update -a
+          else
+            echo "[OK] feeds/ restored from cache (hash=${{ steps.meta.outputs.feeds_hash }}); skipping feeds update."
+          fi
+          ./scripts/feeds install -a
+
+      - name: Restore dl/ source cache
+        uses: actions/cache@v4
+        with:
+          path: /workdir/zwrt/dl
+          key: dl-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.config_hash }}-${{ steps.meta.outputs.feeds_hash }}-${{ steps.meta.outputs.kernel_hash }}
+          restore-keys: |
+            dl-${{ steps.params.outputs.profile }}-
+            dl-toolchain-
+            dl-
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: /workdir/zwrt/.ccache
+          key: ccache-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.toolchain_key }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.toolchain_key }}-
+            ccache-${{ steps.params.outputs.profile }}-
+
+      - name: Restore prebuilt toolchain cache from GitHub Release
+        id: tc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLCHAIN_KEY: ${{ steps.meta.outputs.toolchain_key }}
+        run: |
+          ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
+          if gh release view toolchain-cache --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$ASSET"; then
+            echo "[HIT] Downloading ${ASSET} from release toolchain-cache..."
+            gh release download toolchain-cache -p "$ASSET" -D /tmp --clobber
+            bash scripts/toolchain-cache.sh restore "$ZWRT_DIR" "/tmp/${ASSET}"
+            rm -f "/tmp/${ASSET}"
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "[MISS] ${ASSET} not found in release toolchain-cache — will compile and upload."
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure .config & prepare stamps
+        run: |
+          cp "${{ steps.params.outputs.config_file }}" "$ZWRT_DIR/.config"
+          cd "$ZWRT_DIR"
+          make defconfig
+          make prereq
+          if [ "${{ steps.tc.outputs.hit }}" = "true" ]; then
+            bash "${GITHUB_WORKSPACE}/scripts/toolchain-cache.sh" touch "$ZWRT_DIR"
+          fi
+
+      - name: Download package sources
+        run: |
+          cd "$ZWRT_DIR"
+          make download -j$(($(nproc) * 2))
+          # Remove any truncated zero-byte files so retries work cleanly
+          find dl -size -1024c -exec ls -l {} \;
+
+      - name: Compile & publish toolchain cache on miss
+        if: steps.tc.outputs.hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLCHAIN_KEY: ${{ steps.meta.outputs.toolchain_key }}
+        run: |
+          cd "$ZWRT_DIR"
+          make tools/install -j$(($(nproc) + 1)) || make tools/install -j1 V=s
+          make toolchain/install -j$(($(nproc) + 1)) || make toolchain/install -j1 V=s
+
+          ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
+          TARBALL="/tmp/${ASSET}"
+          bash "${GITHUB_WORKSPACE}/scripts/toolchain-cache.sh" pack "$ZWRT_DIR" "$TARBALL"
+
+          if ! gh release view toolchain-cache >/dev/null 2>&1; then
+            gh release create toolchain-cache \
+              --prerelease \
+              --title "Prebuilt Toolchain Cache" \
+              --notes "Automated tools & toolchain cache for ZWRT (ZX279133, Ubuntu 24.04 x86_64)."
+          fi
+          gh release upload toolchain-cache "$TARBALL" --clobber
+          rm -f "$TARBALL"
+
+          # Prune older toolchain cache assets, keeping the latest 2
+          mapfile -t OLD_ASSETS < <(
+            gh release view toolchain-cache --json assets \
+              --jq '.assets | map(select(.name | startswith("toolchain-tc-ubuntu2404-x86_64-"))) | sort_by(.updatedAt) | reverse | .[2:] | .[].name'
+          )
+          for old in "${OLD_ASSETS[@]}"; do
+            [ -n "$old" ] || continue
+            gh release delete-asset toolchain-cache "$old" -y || true
+          done
+
+      - name: Compile firmware
+        run: |
+          cd "$ZWRT_DIR"
+          echo "=== Building firmware with $(($(nproc) + 1)) parallel jobs ==="
+          make -j$(($(nproc) + 1)) || make -j1 V=s
+
+      - name: Collect output firmware & checksums
+        id: collect
+        run: |
+          PROFILE="${{ steps.params.outputs.profile }}"
+          OUT_DIR="${GITHUB_WORKSPACE}/output"
+          TARGET_DIR="${ZWRT_DIR}/bin/targets/zte/zx279133"
+          mkdir -p "$OUT_DIR"
+
+          shopt -s nullglob
+          FILES=(
+            "${TARGET_DIR}"/*"${PROFILE}"*.bin
+            "${TARGET_DIR}"/*"${PROFILE}"*.itb
+            "${TARGET_DIR}"/*imagebuilder*.tar.*
+            "${TARGET_DIR}/config.buildinfo"
+            "${TARGET_DIR}/feeds.buildinfo"
+            "${TARGET_DIR}/version.buildinfo"
+            "${TARGET_DIR}/profiles.json"
+          )
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "ERROR: No firmware images found in ${TARGET_DIR} for ${PROFILE}" >&2
+            ls -la "$TARGET_DIR" || true
+            exit 1
+          fi
+          cp -av "${FILES[@]}" "$OUT_DIR/"
+          (cd "$OUT_DIR" && sha256sum *.bin *.itb 2>/dev/null > sha256sums.txt || true)
+          ls -lh "$OUT_DIR"
+
+          BUILD_DATE="$(date -u +%Y%m%d-%H%M)"
+          TAG="${PROFILE}-${BUILD_DATE}-${{ steps.meta.outputs.zwrt_short_sha }}"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload firmware workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.zwrt_short_sha }}
+          path: output/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: steps.params.outputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.collect.outputs.release_tag }}
+          PROFILE: ${{ steps.params.outputs.profile }}
+        run: |
+          NOTES_FILE="/tmp/release-notes.md"
+          {
+            echo "## ZWRT Firmware Build: \`${PROFILE}\`"
+            echo ""
+            echo "- **Upstream ZWRT**: [fxfall/ZWRT@${{ steps.meta.outputs.zwrt_short_sha }}](https://github.com/fxfall/ZWRT/commit/${{ steps.meta.outputs.zwrt_sha }})"
+            echo "- **Linux Kernel**: \`${{ steps.meta.outputs.kernel_version }}\`"
+            echo "- **Toolchain Cache Hit**: \`${{ steps.tc.outputs.hit }}\` (\`${{ steps.meta.outputs.toolchain_key }}\`)"
+            echo "- **Workflow Run**: [${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+            echo ""
+            if [ -s output/sha256sums.txt ]; then
+              echo "### SHA256 Checksums"
+              echo '```'
+              cat output/sha256sums.txt
+              echo '```'
+            fi
+          } > "$NOTES_FILE"
+
+          gh release create "$TAG" output/* \
+            --title "ZWRT ${PROFILE} (${{ steps.meta.outputs.zwrt_short_sha }})" \
+            --notes-file "$NOTES_FILE"
+
+      - name: Write job summary
+        run: |
+          {
+            echo "### ZWRT Firmware Build Summary"
+            echo "- **Profile**: \`${{ steps.params.outputs.profile }}\`"
+            echo "- **Upstream ZWRT**: \`${{ steps.meta.outputs.zwrt_short_sha }}\` (Linux \`${{ steps.meta.outputs.kernel_version }}\`)"
+            echo "- **Toolchain Cache Hit**: \`${{ steps.tc.outputs.hit }}\` (\`${{ steps.meta.outputs.toolchain_key }}\`)"
+            echo "- **Feeds Cache Hit**: \`${{ steps.feeds-cache.outputs.cache-hit || 'false' }}\`"
+            echo "- **Release Tag**: \`${{ steps.collect.outputs.release_tag }}\`"
+            echo ""
+            echo "#### Output Files"
+            echo '```'
+            ls -lh output/
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
