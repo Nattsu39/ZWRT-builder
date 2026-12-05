@@ -33,6 +33,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  GH_REPO: ${{ github.repository }}
   ZWRT_REPO: https://github.com/fxfall/ZWRT.git
   ZWRT_DIR: /workdir/zwrt
   CCACHE_SLOPPINESS: file_macro,locale,time_macros,pch_defines
@@ -102,12 +103,13 @@ jobs:
 
       - name: Restore feeds/ cache
         id: feeds-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: /workdir/zwrt/feeds
           key: feeds-${{ steps.meta.outputs.feeds_hash }}
 
       - name: Update and install feeds
+        id: feeds-ready
         run: |
           cd "$ZWRT_DIR"
           if [ "${{ steps.feeds-cache.outputs.cache-hit }}" != "true" ]; then
@@ -116,9 +118,18 @@ jobs:
             echo "[OK] feeds/ restored from cache (hash=${{ steps.meta.outputs.feeds_hash }}); skipping feeds update."
           fi
           ./scripts/feeds install -a
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save feeds/ cache
+        if: steps.feeds-ready.outputs.ready == 'true' && steps.feeds-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /workdir/zwrt/feeds
+          key: feeds-${{ steps.meta.outputs.feeds_hash }}
 
       - name: Restore dl/ source cache
-        uses: actions/cache@v4
+        id: dl-cache
+        uses: actions/cache/restore@v4
         with:
           path: /workdir/zwrt/dl
           key: dl-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.config_hash }}-${{ steps.meta.outputs.feeds_hash }}-${{ steps.meta.outputs.kernel_hash }}
@@ -128,7 +139,8 @@ jobs:
             dl-
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        id: ccache-restore
+        uses: actions/cache/restore@v4
         with:
           path: /workdir/zwrt/.ccache
           key: ccache-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.toolchain_key }}-${{ github.run_id }}
@@ -143,9 +155,9 @@ jobs:
           TOOLCHAIN_KEY: ${{ steps.meta.outputs.toolchain_key }}
         run: |
           ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
-          if gh release view toolchain-cache --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$ASSET"; then
+          if gh release view toolchain-cache -R "$GH_REPO" --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$ASSET"; then
             echo "[HIT] Downloading ${ASSET} from release toolchain-cache..."
-            gh release download toolchain-cache -p "$ASSET" -D /tmp --clobber
+            gh release download toolchain-cache -R "$GH_REPO" -p "$ASSET" -D /tmp --clobber
             bash scripts/toolchain-cache.sh restore "$ZWRT_DIR" "/tmp/${ASSET}"
             rm -f "/tmp/${ASSET}"
             echo "hit=true" >> "$GITHUB_OUTPUT"
@@ -165,11 +177,19 @@ jobs:
           fi
 
       - name: Download package sources
+        id: dl-ready
         run: |
           cd "$ZWRT_DIR"
           make download -j$(($(nproc) * 2))
-          # Remove any truncated zero-byte files so retries work cleanly
           find dl -size -1024c -exec ls -l {} \;
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save dl/ source cache
+        if: steps.dl-ready.outputs.ready == 'true' && steps.dl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /workdir/zwrt/dl
+          key: dl-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.config_hash }}-${{ steps.meta.outputs.feeds_hash }}-${{ steps.meta.outputs.kernel_hash }}
 
       - name: Compile & publish toolchain cache on miss
         if: steps.tc.outputs.hit != 'true'
@@ -185,23 +205,25 @@ jobs:
           TARBALL="/tmp/${ASSET}"
           bash "${GITHUB_WORKSPACE}/scripts/toolchain-cache.sh" pack "$ZWRT_DIR" "$TARBALL"
 
-          if ! gh release view toolchain-cache >/dev/null 2>&1; then
+          if ! gh release view toolchain-cache -R "$GH_REPO" >/dev/null 2>&1; then
             gh release create toolchain-cache \
+              -R "$GH_REPO" \
+              --target main \
               --prerelease \
               --title "Prebuilt Toolchain Cache" \
               --notes "Automated tools & toolchain cache for ZWRT (ZX279133, Ubuntu 24.04 x86_64)."
           fi
-          gh release upload toolchain-cache "$TARBALL" --clobber
+          gh release upload toolchain-cache "$TARBALL" -R "$GH_REPO" --clobber
           rm -f "$TARBALL"
 
           # Prune older toolchain cache assets, keeping the latest 2
           mapfile -t OLD_ASSETS < <(
-            gh release view toolchain-cache --json assets \
+            gh release view toolchain-cache -R "$GH_REPO" --json assets \
               --jq '.assets | map(select(.name | startswith("toolchain-tc-ubuntu2404-x86_64-"))) | sort_by(.updatedAt) | reverse | .[2:] | .[].name'
           )
           for old in "${OLD_ASSETS[@]}"; do
             [ -n "$old" ] || continue
-            gh release delete-asset toolchain-cache "$old" -y || true
+            gh release delete-asset toolchain-cache "$old" -R "$GH_REPO" -y || true
           done
 
       - name: Compile firmware
@@ -209,6 +231,17 @@ jobs:
           cd "$ZWRT_DIR"
           echo "=== Building firmware with $(($(nproc) + 1)) parallel jobs ==="
           make -j$(($(nproc) + 1)) || make -j1 V=s
+
+      - name: Ensure .ccache dir exists for saving
+        if: always() && steps.meta.outputs.toolchain_key != ''
+        run: mkdir -p /workdir/zwrt/.ccache
+
+      - name: Save ccache (always, preserves progress even on failure)
+        if: always() && steps.meta.outputs.toolchain_key != ''
+        uses: actions/cache/save@v4
+        with:
+          path: /workdir/zwrt/.ccache
+          key: ccache-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.toolchain_key }}-${{ github.run_id }}
 
       - name: Collect output firmware & checksums
         id: collect
@@ -273,6 +306,8 @@ jobs:
           } > "$NOTES_FILE"
 
           gh release create "$TAG" output/* \
+            -R "$GH_REPO" \
+            --target main \
             --title "ZWRT ${PROFILE} (${{ steps.meta.outputs.zwrt_short_sha }})" \
             --notes-file "$NOTES_FILE"
 

@@ -23,6 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  GH_REPO: ${{ github.repository }}
   ZWRT_REPO: https://github.com/fxfall/ZWRT.git
   ZWRT_DIR: /workdir/zwrt
   CCACHE_SLOPPINESS: file_macro,locale,time_macros,pch_defines
@@ -70,7 +71,7 @@ jobs:
             echo "Force rebuild requested for ${ASSET}"
             exit 0
           fi
-          if gh release view toolchain-cache --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$ASSET"; then
+          if gh release view toolchain-cache -R "$GH_REPO" --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$ASSET"; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "[OK] Toolchain cache ${ASSET} already exists — skipping build."
           else
@@ -84,7 +85,8 @@ jobs:
 
       - name: Restore dl/ cache
         if: steps.check.outputs.exists != 'true'
-        uses: actions/cache@v4
+        id: dl-cache
+        uses: actions/cache/restore@v4
         with:
           path: /workdir/zwrt/dl
           key: dl-toolchain-${{ steps.meta.outputs.toolchain_key }}
@@ -92,14 +94,28 @@ jobs:
             dl-toolchain-
             dl-
 
-      - name: Configure and compile tools + toolchain
+      - name: Configure and download tools + toolchain sources
         if: steps.check.outputs.exists != 'true'
+        id: dl-ready
         run: |
           cp configs/zte_f7005mv3.config "$ZWRT_DIR/.config"
           cd "$ZWRT_DIR"
           make defconfig
           make prereq
           make tools/download toolchain/download -j$(($(nproc) * 2))
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save dl/ cache
+        if: always() && steps.check.outputs.exists != 'true' && steps.dl-ready.outputs.ready == 'true' && steps.dl-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /workdir/zwrt/dl
+          key: dl-toolchain-${{ steps.meta.outputs.toolchain_key }}
+
+      - name: Compile tools + toolchain
+        if: steps.check.outputs.exists != 'true'
+        run: |
+          cd "$ZWRT_DIR"
           make tools/install -j$(($(nproc) + 1)) || make tools/install -j1 V=s
           make toolchain/install -j$(($(nproc) + 1)) || make toolchain/install -j1 V=s
 
@@ -111,26 +127,29 @@ jobs:
         run: |
           ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
           TARBALL="/tmp/${ASSET}"
-          bash scripts/toolchain-cache.sh pack "$ZWRT_DIR" "$TARBALL"
+          bash "${GITHUB_WORKSPACE}/scripts/toolchain-cache.sh" pack "$ZWRT_DIR" "$TARBALL"
 
-          if ! gh release view toolchain-cache >/dev/null 2>&1; then
+          if ! gh release view toolchain-cache -R "$GH_REPO" >/dev/null 2>&1; then
             gh release create toolchain-cache \
+              -R "$GH_REPO" \
+              --target main \
               --prerelease \
               --title "Prebuilt Toolchain Cache" \
               --notes "Automated tools & toolchain cache for ZWRT (ZX279133, Ubuntu 24.04 x86_64)."
           fi
 
-          gh release upload toolchain-cache "$TARBALL" --clobber
+          gh release upload toolchain-cache "$TARBALL" -R "$GH_REPO" --clobber
+          rm -f "$TARBALL"
 
           # Prune older toolchain cache assets, keeping the latest 2
           mapfile -t OLD_ASSETS < <(
-            gh release view toolchain-cache --json assets \
+            gh release view toolchain-cache -R "$GH_REPO" --json assets \
               --jq '.assets | map(select(.name | startswith("toolchain-tc-ubuntu2404-x86_64-"))) | sort_by(.updatedAt) | reverse | .[2:] | .[].name'
           )
           for old in "${OLD_ASSETS[@]}"; do
             [ -n "$old" ] || continue
             echo "Pruning outdated cache asset: $old"
-            gh release delete-asset toolchain-cache "$old" -y || true
+            gh release delete-asset toolchain-cache "$old" -R "$GH_REPO" -y || true
           done
 
       - name: Write job summary
