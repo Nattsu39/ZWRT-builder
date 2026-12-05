@@ -84,10 +84,15 @@ def collect_latest_firmware(
         reverse=True,
     )
 
-    # Precompile exact boundary regex per device slug
-    slug_patterns: list[tuple[dict[str, Any], re.Pattern[str]]] = [
+    # Precompile exact boundary regexes per device slug:
+    # 1. Repackaged single-bundle archive: zwrt-<slug>[-mt76|-mtwifi][-<sha>].zip
+    # 2. Legacy raw firmware images: ...-<slug>-(mt76-|mtwifi-)?(squashfs-sysupgrade.bin|initramfs.itb)
+    slug_patterns: list[tuple[dict[str, Any], re.Pattern[str], re.Pattern[str]]] = [
         (
             d,
+            re.compile(
+                rf"^zwrt-{re.escape(d['slug'])}(?:-(mt76|mtwifi))?(?:-[0-9a-fA-F]{{7,12}})?\.zip$"
+            ),
             re.compile(
                 rf"-{re.escape(d['slug'])}-(?:(mt76|mtwifi)-)?(squashfs-sysupgrade\.bin|initramfs\.itb)$"
             ),
@@ -95,7 +100,7 @@ def collect_latest_firmware(
         for d in devices
     ]
 
-    # Key: (slug, wifi_variant) -> dict with sysupgrade / initramfs / release meta
+    # Key: (slug, wifi_variant) -> dict with bundle / sysupgrade / initramfs / release meta
     latest_map: dict[tuple[str, str], dict[str, Any]] = {}
 
     recent_summary: list[dict[str, Any]] = []
@@ -111,10 +116,9 @@ def collect_latest_firmware(
         for a in assets:
             aname = a.get("name") or ""
             aurl = a.get("browser_download_url") or ""
-            asize = int(a.get("size") or 0)
             if aname == "sha256sums.txt":
                 sha256_url = aurl
-            if aname.endswith((".bin", ".itb")):
+            if (aname.startswith("zwrt-") and aname.endswith(".zip")) or aname.endswith((".bin", ".itb")):
                 fw_asset_count += 1
 
         if len(recent_summary) < 12 and fw_asset_count > 0:
@@ -132,17 +136,27 @@ def collect_latest_firmware(
 
         for a in assets:
             aname = a.get("name") or ""
-            if not aname.endswith((".bin", ".itb")):
+            is_zip = aname.startswith("zwrt-") and aname.endswith(".zip")
+            is_raw = aname.endswith((".bin", ".itb"))
+            if not (is_zip or is_raw):
                 continue
             aurl = a.get("browser_download_url") or ""
             asize = int(a.get("size") or 0)
 
-            for dev, pat in slug_patterns:
-                m = pat.search(aname)
-                if not m:
-                    continue
-                wifi_var = m.group(1) or ("none" if not dev["wifi"] else "none")
-                kind = "sysupgrade" if m.group(2).endswith(".bin") else "initramfs"
+            for dev, zip_pat, raw_pat in slug_patterns:
+                if is_zip:
+                    m = zip_pat.match(aname)
+                    if not m:
+                        continue
+                    wifi_var = m.group(1) or "none"
+                    kind = "bundle"
+                else:
+                    m = raw_pat.search(aname)
+                    if not m:
+                        continue
+                    wifi_var = m.group(1) or "none"
+                    kind = "sysupgrade" if m.group(2).endswith(".bin") else "initramfs"
+
                 key = (dev["slug"], wifi_var)
                 entry = latest_map.get(key)
                 if entry is None:
@@ -152,6 +166,7 @@ def collect_latest_firmware(
                         "published_at": pub,
                         "upstream_sha": up_sha,
                         "sha256_url": sha256_url,
+                        "bundle": None,
                         "sysupgrade": None,
                         "initramfs": None,
                     }
@@ -719,7 +734,7 @@ apk update</pre>
         return true;
       }});
 
-      const readyCount = filtered.filter(r => r.latest && (r.latest.sysupgrade || r.latest.initramfs)).length;
+      const readyCount = filtered.filter(r => r.latest && (r.latest.bundle || r.latest.sysupgrade || r.latest.initramfs)).length;
       document.getElementById('fw-summary-count').textContent = `显示 ${{filtered.length}} 项（已发布 ${{readyCount}} 项）`;
 
       if (!filtered.length) {{
@@ -746,17 +761,24 @@ apk update</pre>
         let dlHtml = '<span class="muted">暂未发布（可在 Actions 手动触发）</span>';
         let relHtml = '<span class="muted">—</span>';
 
-        if (row.latest && (row.latest.sysupgrade || row.latest.initramfs)) {{
+        if (row.latest && (row.latest.bundle || row.latest.sysupgrade || row.latest.initramfs)) {{
           const btns = [];
-          if (row.latest.sysupgrade) {{
-            const s = row.latest.sysupgrade;
-            btns.push(`<a class="btn btn-sm btn-dl" href="${{escHtml(s.url)}}" title="${{escHtml(s.name)}}">⬇ sysupgrade.bin (${{escHtml(s.size_human)}})</a>`);
-          }} else if (!row.has_sysupgrade) {{
-            btns.push('<span class="badge b-tag">仅 initramfs</span>');
-          }}
-          if (row.latest.initramfs) {{
-            const i = row.latest.initramfs;
-            btns.push(`<a class="btn btn-sm" href="${{escHtml(i.url)}}" title="${{escHtml(i.name)}}">⬇ initramfs.itb (${{escHtml(i.size_human)}})</a>`);
+          if (row.latest.bundle) {{
+            const b = row.latest.bundle;
+            const contentsHint = row.has_sysupgrade ? '含 sysupgrade + initramfs' : '仅含 initramfs';
+            btns.push(`<a class="btn btn-sm btn-dl" href="${{escHtml(b.url)}}" title="${{escHtml(b.name)}}">⬇ ${{escHtml(b.name)}} (${{escHtml(b.size_human)}})</a>`);
+            btns.push(`<span class="badge b-tag">${{contentsHint}}</span>`);
+          }} else {{
+            if (row.latest.sysupgrade) {{
+              const s = row.latest.sysupgrade;
+              btns.push(`<a class="btn btn-sm btn-dl" href="${{escHtml(s.url)}}" title="${{escHtml(s.name)}}">⬇ sysupgrade.bin (${{escHtml(s.size_human)}})</a>`);
+            }} else if (!row.has_sysupgrade) {{
+              btns.push('<span class="badge b-tag">仅 initramfs</span>');
+            }}
+            if (row.latest.initramfs) {{
+              const i = row.latest.initramfs;
+              btns.push(`<a class="btn btn-sm" href="${{escHtml(i.url)}}" title="${{escHtml(i.name)}}">⬇ initramfs.itb (${{escHtml(i.size_human)}})</a>`);
+            }}
           }}
           dlHtml = `<div class="dl-group">${{btns.join('')}}</div>`;
 

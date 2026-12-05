@@ -28,14 +28,16 @@
 | | `zte_f7615uv3b` | ZTE ZXHN F7615UV3b *(联通 FTTR)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 暂不含 FTTR mini-OLT |
 | | `zte_g7615v2` | ZTE ZXHN G7615V2 *(联通 FTTR)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 暂不含 FTTR mini-OLT |
 
-### 无线双驱动方案说明（仅适用于上述 5 款 MT7916 机型）
+### 无线双驱动与单文件二次打包说明
 
-两种驱动在内核层互斥，本流水线通过 `wifi_driver` 参数支持 **单独编译或并行同时出包**，并在 Release 产物文件名中明确标注：
-
-- **开源 `mt76` (`*-mt76-*`)** — 配置见 `configs/wifi-mt76.config`：
-  `kmod-mt7915e` + `kmod-mt7916-firmware` + `wpad-openssl` + `zte-mtwifi-support`（主线 `mac80211` 架构，支持标准 OpenWrt LuCI 无线管理）。
-- **闭源 `mtwifi` (`*-mtwifi-*`)** — 配置见 `configs/wifi-mtwifi.config`：
-  `kmod-zte-mt7916-mtwifi` + `zte-mtwifi-support` + `luci-app-zte-mtwifi` + `luci-i18n-zte-mtwifi-zh-cn`（MTK `mt_wifi 7.6.7.3` 驱动，配套专用 LuCI 界面）。
+- **每个设备（或无线驱动变体）在 GitHub Release 中仅提供单个 `.zip` 整合包**：
+  - 无 Wi-Fi 设备：`zwrt-<profile>-<short_sha>.zip`（如 `zwrt-zte_f7005mv3-9c7a7060.zip`）
+  - 无线设备开源 `mt76`：`zwrt-<profile>-mt76-<short_sha>.zip`
+  - 无线设备闭源 `mtwifi`：`zwrt-<profile>-mtwifi-<short_sha>.zip`
+  - 解压后包含：`*-squashfs-sysupgrade.bin`（`zte_g7615` 除外）、`*-initramfs.itb`、`sha256sums.txt`、`README.txt` 与 `buildinfo/`。
+- **两种无线驱动在内核层互斥**，本流水线通过 `wifi_driver` 参数支持单独编译或并行同时出包：
+  - **开源 `mt76`**（`configs/wifi-mt76.config`）：`kmod-mt7915e` + `kmod-mt7916-firmware` + `wpad-openssl` + `zte-mtwifi-support`。
+  - **闭源 `mtwifi`**（`configs/wifi-mtwifi.config`）：`kmod-zte-mt7916-mtwifi` + `zte-mtwifi-support` + `luci-app-zte-mtwifi` + `luci-i18n-zte-mtwifi-zh-cn`。
 
 ---
 
@@ -79,7 +81,8 @@
 └── scripts/
     ├── plan-matrix.py       # 解析 target/wifi_driver 并生成隔离编译矩阵
     ├── gen-config.sh        # 按单机/多机/无线驱动动态拼装有效 .config
-    ├── collect-artifacts.sh # 收集固件镜像、为无线变体打标并生成 SHA256
+    ├── collect-artifacts.sh # 调用 pack-firmware.py 打包单设备 .zip 并输出汇总校验
+    ├── pack-firmware.py     # 将单设备（或单无线驱动）的 bin/itb/buildinfo 二次打包为单个 .zip
     ├── setup-host.sh        # 清理磁盘 + 安装精简 Ubuntu 24.04 编译依赖
     ├── compute-keys.sh      # 计算确定性缓存 Key
     ├── toolchain-cache.sh   # 工具链打包、解压与 stamp 时间戳同步

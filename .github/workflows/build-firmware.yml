@@ -500,7 +500,7 @@ jobs:
           path: /tmp/apk-repo-upload/*
           retention-days: 1
 
-      - name: Collect output firmware & checksums
+      - name: Repackage per-device firmware bundles (.zip) & checksums
         run: |
           bash scripts/collect-artifacts.sh \
             "$ZWRT_DIR" \
@@ -508,7 +508,8 @@ jobs:
             "${{ matrix.id }}" \
             "${{ matrix.profiles }}" \
             "${{ matrix.wifi }}" \
-            "${{ needs.plan.outputs.multi_job }}"
+            "${{ needs.plan.outputs.zwrt_sha }}" \
+            "${{ needs.plan.outputs.kernel_version }}"
 
       - name: Upload firmware workflow artifact
         uses: actions/upload-artifact@v4
@@ -582,10 +583,14 @@ jobs:
             echo "- **Toolchain Key**: \`${{ needs.plan.outputs.toolchain_key }}\`"
             echo "- **Workflow Run**: [${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
             echo ""
-            echo "### 无线固件文件名说明"
-            echo "- \`*-mt76-*\`：采用开源主线 \`mac80211\` / \`mt76\` 驱动（\`kmod-mt7915e\` + \`kmod-mt7916-firmware\` + \`wpad-openssl\` + \`zte-mtwifi-support\`）。"
-            echo "- \`*-mtwifi-*\`：采用 MTK 闭源 \`mt_wifi 7.6.7.3\` 驱动（\`kmod-zte-mt7916-mtwifi\` + \`zte-mtwifi-support\` + \`luci-app-zte-mtwifi\`）。"
-            echo "- \`zte_g7615\` 因上游暂缓 \`sysupgrade.bin\` 生成，仅产出 \`initramfs.itb\` 内存引导镜像。"
+            echo "### 固件整合包说明（单设备 / 单无线类型仅提供一个 .zip）"
+            echo "- 每个设备（或无线驱动变体）已二次打包为单个 \`.zip\` 文件，解压后包含："
+            echo "  - \`*-squashfs-sysupgrade.bin\`（正式持久化/日常升级包；\`zte_g7615\` 除外）"
+            echo "  - \`*-initramfs.itb\`（首次 TTL/TFTP 内存引导/救砖包）"
+            echo "  - \`sha256sums.txt\`、\`README.txt\` 与 \`buildinfo/\`"
+            echo "- \`zwrt-<profile>-mt76-<sha>.zip\`：采用开源主线 \`mac80211\` / \`mt76\` 驱动（\`kmod-mt7915e\` + \`kmod-mt7916-firmware\` + \`wpad-openssl\` + \`zte-mtwifi-support\`）。"
+            echo "- \`zwrt-<profile>-mtwifi-<sha>.zip\`：采用 MTK 闭源 \`mt_wifi 7.6.7.3\` 驱动（\`kmod-zte-mt7916-mtwifi\` + \`zte-mtwifi-support\` + \`luci-app-zte-mtwifi\`）。"
+            echo "- \`zte_g7615\` 因上游暂缓 \`sysupgrade.bin\` 生成，其整合包内仅含 \`initramfs.itb\` 内存引导镜像。"
             if [ "$DEPLOY_PAGES" = "true" ]; then
               echo ""
               echo "### 按需启用在线 APK 软件源（固件默认未预置）"
