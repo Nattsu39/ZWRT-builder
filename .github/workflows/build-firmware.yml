@@ -476,22 +476,29 @@ jobs:
             /workdir/zwrt/dl/go-mod-cache
           key: gocache-${{ matrix.cache_scope }}-${{ needs.plan.outputs.feeds_hash }}-${{ github.run_id }}
 
-      - name: Stage APK repository for GitHub Pages
+      - name: Pack raw APK repository for GitHub Pages deployment
         if: matrix.apk_repo == true
         run: |
-          bash scripts/stage-apk-repo.sh \
-            "$ZWRT_DIR" \
-            /tmp/pages-site \
-            "$PAGES_URL" \
-            "${{ matrix.id }}" \
-            "${{ needs.plan.outputs.zwrt_sha }}" \
-            "${{ needs.plan.outputs.kernel_version }}"
+          mkdir -p /tmp/apk-repo-upload
+          ITEMS=()
+          [ -d "$ZWRT_DIR/bin/targets/zte/zx279133/packages" ] && ITEMS+=("bin/targets/zte/zx279133/packages")
+          [ -d "$ZWRT_DIR/bin/packages/aarch64_cortex-a53" ] && ITEMS+=("bin/packages/aarch64_cortex-a53")
+          [ -f "$ZWRT_DIR/public-key.pem" ] && ITEMS+=("public-key.pem")
+          if [ ${#ITEMS[@]} -eq 0 ]; then
+            echo "ERROR: No APK repository directories found under $ZWRT_DIR" >&2
+            exit 1
+          fi
+          tar -C "$ZWRT_DIR" -cf /tmp/apk-repo-upload/apk-repo-raw.tar "${ITEMS[@]}"
+          printf 'APK_SOURCE_JOB=%s\n' "${{ matrix.id }}" > /tmp/apk-repo-upload/apk-repo-meta.env
+          ls -lh /tmp/apk-repo-upload/
 
-      - name: Upload GitHub Pages artifact (APK repository)
+      - name: Upload raw APK repository artifact
         if: matrix.apk_repo == true
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
-          path: /tmp/pages-site
+          name: apk-repo-raw
+          path: /tmp/apk-repo-upload/*
+          retention-days: 1
 
       - name: Collect output firmware & checksums
         run: |
@@ -606,14 +613,53 @@ jobs:
             --notes-file "$NOTES_FILE"
 
   deploy-pages:
-    name: Deploy Online APK Repository (GitHub Pages)
-    needs: [plan, build]
-    if: needs.plan.outputs.deploy_pages == 'true' && needs.build.result == 'success'
+    name: Build & Deploy GitHub Pages (Firmware Portal + APK Repo)
+    needs: [plan, build, publish-release]
+    if: >-
+      always()
+      && needs.plan.outputs.deploy_pages == 'true'
+      && needs.build.result == 'success'
+      && (needs.publish-release.result == 'success' || needs.publish-release.result == 'skipped')
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy APK repository to GitHub Pages
+      - name: Checkout ZWRT-builder
+        uses: actions/checkout@v4
+
+      - name: Download raw APK repository artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: apk-repo-raw
+          path: /tmp/apk-repo-download
+
+      - name: Stage GitHub Pages site (Releases + Commit SHA + Package Tree)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf /tmp/apk-raw /tmp/pages-site
+          mkdir -p /tmp/apk-raw
+          tar -C /tmp/apk-raw -xf /tmp/apk-repo-download/apk-repo-raw.tar
+          APK_SOURCE_JOB="${{ needs.plan.outputs.target }}"
+          if [ -f /tmp/apk-repo-download/apk-repo-meta.env ]; then
+            # shellcheck disable=SC1091
+            source /tmp/apk-repo-download/apk-repo-meta.env
+          fi
+          bash scripts/stage-apk-repo.sh \
+            /tmp/apk-raw \
+            /tmp/pages-site \
+            "$PAGES_URL" \
+            "$APK_SOURCE_JOB" \
+            "${{ needs.plan.outputs.zwrt_sha }}" \
+            "${{ needs.plan.outputs.kernel_version }}"
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/pages-site
+
+      - name: Deploy GitHub Pages site
         id: deployment
         uses: actions/deploy-pages@v4

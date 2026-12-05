@@ -52,8 +52,12 @@
    - `ensure-toolchain` 前置步骤保证仅在缓存未命中时构建并上传一次工具链，避免多 Job 重复编译。
 3. **多级增量缓存**
    - `feeds/`、`dl/`（排除 `dl/go-mod-cache`）、`ccache`（4 GiB + `zstd` + 跨 Scope 回退复用）、OpenWrt Go 缓存（`tmp/go-build` + `dl/go-mod-cache`）。
-4. **精简固件 + 在线 APK 可选软件源（不预置进固件）**
+4. **精简固件 + GitHub Pages 门户与在线 APK 软件源（不预置进固件）**
    - `configs/optional-packages.config` 中的扩展包以 `=m` 编译并部署至 **https://nattsu39.github.io/ZWRT-builder/**。
+   - Pages 首页同时集成：
+     - **版本状态卡片**：展示当前编译的 `fxfall/ZWRT` Commit SHA、远程 `fxfall/ZWRT@master` 最新 Commit SHA（实时检测是否落后）以及当前 `ZWRT-builder` 工作流 Commit SHA；
+     - **最新固件下载列表**：自动汇总所有 GitHub Releases 中各机型（及无线 `mt76`/`mtwifi` 变体）的最新 `sysupgrade.bin` / `initramfs.itb` 直链；
+     - **可搜索包目录树**：按目录结构展开所有 `.apk` 与 `packages.adb`，支持关键词筛选、复制直链与**单包直接下载**（每个 Feed 子目录亦生成静态 `index.html` 防 404）。
    - 仅从标准/无 `mtwifi` 内核任务发布在线源（保证 `kmod-*` 与 `zte_f7005mv3` 的 Linux 7.3.7 `vermagic` 完全匹配）。
 
 ---
@@ -79,7 +83,8 @@
     ├── setup-host.sh        # 清理磁盘 + 安装精简 Ubuntu 24.04 编译依赖
     ├── compute-keys.sh      # 计算确定性缓存 Key
     ├── toolchain-cache.sh   # 工具链打包、解压与 stamp 时间戳同步
-    └── stage-apk-repo.sh    # 汇总 .apk 与 packages.adb 并生成 Pages 索引页
+    ├── stage-apk-repo.sh    # 汇总 .apk 与 packages.adb 并调用 Pages 站点生成器
+    └── build-pages-site.py  # 生成 Pages 首页（最新固件、编译/远程 SHA、可搜索包目录树与子目录页）
 ```
 
 ---
