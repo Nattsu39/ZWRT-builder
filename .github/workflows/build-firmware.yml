@@ -164,6 +164,19 @@ jobs:
             ccache-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.toolchain_key }}-
             ccache-${{ steps.params.outputs.profile }}-
 
+      - name: Restore Go build & module cache
+        id: go-cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /workdir/zwrt/tmp/go-build
+            /workdir/zwrt/dl/go-mod-cache
+          key: gocache-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.feeds_hash }}-${{ github.run_id }}
+          restore-keys: |
+            gocache-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.feeds_hash }}-
+            gocache-${{ steps.params.outputs.profile }}-
+            gocache-
+
       - name: Restore prebuilt toolchain cache from GitHub Release
         id: tc
         env:
@@ -217,7 +230,9 @@ jobs:
         if: steps.dl-ready.outputs.ready == 'true' && steps.dl-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: /workdir/zwrt/dl
+          path: |
+            /workdir/zwrt/dl
+            !/workdir/zwrt/dl/go-mod-cache
           key: dl-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.config_hash }}-${{ steps.meta.outputs.feeds_hash }}-${{ steps.meta.outputs.kernel_hash }}
 
       - name: Compile & publish toolchain cache on miss
@@ -271,6 +286,41 @@ jobs:
         with:
           path: /workdir/zwrt/.ccache
           key: ccache-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.toolchain_key }}-${{ github.run_id }}
+
+      - name: Prepare Go build & module cache for saving
+        id: go-cache-prep
+        if: always() && steps.meta.outputs.feeds_hash != ''
+        run: |
+          GO_BUILD_DIR="/workdir/zwrt/tmp/go-build"
+          GO_MOD_DIR="/workdir/zwrt/dl/go-mod-cache"
+          mkdir -p "$GO_BUILD_DIR" "$GO_MOD_DIR"
+
+          # Go modules are often marked read-only (0444); ensure writable for tar/cache restore
+          chmod -R u+w "$GO_MOD_DIR" 2>/dev/null || true
+
+          # Keep go-build cache bounded (<= 1536 MiB) by pruning oldest entries if oversized
+          GO_BUILD_MB="$(du -sm "$GO_BUILD_DIR" | awk '{print $1}')"
+          if [ "$GO_BUILD_MB" -gt 1536 ]; then
+            echo "Trimming go-build cache (${GO_BUILD_MB} MiB > 1536 MiB)..."
+            find "$GO_BUILD_DIR" -type f -mtime +7 -delete 2>/dev/null || true
+          fi
+
+          if [ -n "$(find "$GO_BUILD_DIR" "$GO_MOD_DIR" -type f -print -quit 2>/dev/null)" ]; then
+            echo "has_cache=true" >> "$GITHUB_OUTPUT"
+            du -sh "$GO_BUILD_DIR" "$GO_MOD_DIR"
+          else
+            echo "has_cache=false" >> "$GITHUB_OUTPUT"
+            echo "No Go build/module cache files generated in this build — skipping Go cache save."
+          fi
+
+      - name: Save Go build & module cache (always, preserves progress even on failure)
+        if: always() && steps.go-cache-prep.outputs.has_cache == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /workdir/zwrt/tmp/go-build
+            /workdir/zwrt/dl/go-mod-cache
+          key: gocache-${{ steps.params.outputs.profile }}-${{ steps.meta.outputs.feeds_hash }}-${{ github.run_id }}
 
       - name: Stage APK repository for GitHub Pages
         if: steps.params.outputs.publish_apk_repo == 'true'
@@ -362,7 +412,7 @@ jobs:
 
           gh release create "$TAG" output/* \
             -R "$GH_REPO" \
-            --target main \
+            --target "${{ github.ref_name }}" \
             --title "ZWRT ${PROFILE} (${{ steps.meta.outputs.zwrt_short_sha }})" \
             --notes-file "$NOTES_FILE"
 
@@ -374,6 +424,7 @@ jobs:
             echo "- **Upstream ZWRT**: \`${{ steps.meta.outputs.zwrt_short_sha }}\` (Linux \`${{ steps.meta.outputs.kernel_version }}\`)"
             echo "- **Toolchain Cache Hit**: \`${{ steps.tc.outputs.hit }}\` (\`${{ steps.meta.outputs.toolchain_key }}\`)"
             echo "- **Feeds Cache Hit**: \`${{ steps.feeds-cache.outputs.cache-hit || 'false' }}\`"
+            echo "- **Go Cache Restored**: \`${{ steps.go-cache-restore.outputs.cache-matched-key != '' }}\` (saved: \`${{ steps.go-cache-prep.outputs.has_cache || 'false' }}\`)"
             echo "- **Online APK Repo Published**: \`${{ steps.params.outputs.publish_apk_repo }}\` (${PAGES_URL}/)"
             echo "- **Release Tag**: \`${{ steps.collect.outputs.release_tag }}\`"
             echo ""

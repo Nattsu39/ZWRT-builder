@@ -9,8 +9,9 @@
    - 缓存 Key 基于上游 `tools/`、`toolchain/`、`target/linux/generic/kernel-7.3` 的 Git 内容哈希与工具链相关 `.config` 选项生成；统一使用固定路径 `/workdir/zwrt`，还原后自动刷新 OpenWrt top-level stamp 跳过 30+ 分钟的工具链编译。
 2. **多级增量缓存**
    - `feeds/` 按 `feeds.conf.default` 哈希缓存（命中后跳过 4 个 feed 仓库克隆）。
-   - `dl/` 源码包缓存 + `make download -j$(($(nproc)*2))` 并发拉取。
-   - 原生启用 `CONFIG_CCACHE=y`（`CCACHE_MAXSIZE=4G` + `zstd` 压缩 + `CCACHE_SLOPPINESS` 调优），内核与用户态包增量编译约 **9–14 分钟**。
+   - `dl/` 源码包缓存 + `make download -j$(($(nproc)*2))` 并发拉取（自动排除 `dl/go-mod-cache` 避免重复缓存）。
+   - 原生启用 `CONFIG_CCACHE=y`（`CCACHE_MAXSIZE=4G` + `zstd` 压缩 + `CCACHE_SLOPPINESS` 调优），内核与 C/C++ 包增量编译约 **9–14 分钟**。
+   - **Go 构建与模块缓存**：针对 OpenWrt `golang-values.mk` 实际使用的 `tmp/go-build`（`GO_BUILD_CACHE_DIR`）与 `dl/go-mod-cache`（`GO_MOD_CACHE_DIR`）做独立缓存，仅在产生 Go 缓存文件时自动保存并限容清理，大幅加速 `dae`、`sing-box`、`tailscale` 等 Go 包增量编译。
 3. **精简固件 + 在线 APK 可选软件源（不预置进固件）**
    - 所有可选扩展包在 `configs/optional-packages.config` 中以 `=m` 编译为独立 `.apk` 并通过 GitHub Pages 发布到 **https://nattsu39.github.io/ZWRT-builder/**，**不打入固件 SquashFS，也不在固件中预置软件源**。
    - 使用 GitHub Secret `APK_SIGNING_KEY` 持久化 EC 签名密钥，跨次编译保持公钥一致（公钥自动打包在固件 `/etc/apk/keys/public-key.pem`，同时发布于 Pages 根目录）。
