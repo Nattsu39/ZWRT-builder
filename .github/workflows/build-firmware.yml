@@ -257,9 +257,12 @@ jobs:
           key: dl-toolchain-${{ needs.plan.outputs.toolchain_key }}
 
       - name: Compile tools + toolchain
-        env:
-          CCACHE_DISABLE: ${{ needs.plan.outputs.no_cache == 'true' && '1' || '' }}
         run: |
+          if [ "${{ needs.plan.outputs.no_cache }}" = "true" ]; then
+            export CCACHE_DISABLE=1
+          else
+            unset CCACHE_DISABLE
+          fi
           bash scripts/run-in-env.sh '
             make tools/install -j$(($(nproc) + 1)) || make tools/install -j1 V=s
             make toolchain/install -j$(($(nproc) + 1)) || make toolchain/install -j1 V=s
@@ -520,20 +523,41 @@ jobs:
           key: dl-${{ matrix.cache_scope }}-${{ steps.cfg.outputs.config_hash }}-${{ needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.kernel_hash }}
 
       - name: Compile firmware
-        env:
-          CCACHE_DISABLE: ${{ needs.plan.outputs.no_cache == 'true' && '1' || '' }}
         run: |
+          if [ "${{ needs.plan.outputs.no_cache }}" = "true" ]; then
+            export CCACHE_DISABLE=1
+          else
+            unset CCACHE_DISABLE
+          fi
           echo "=== Building ${{ matrix.id }} (${{ matrix.profiles }}, wifi=${{ matrix.wifi }}, docker=${USE_DOCKER}, no_cache=${{ needs.plan.outputs.no_cache }}) ==="
           bash scripts/run-in-env.sh '
+            if [ -z "${CCACHE_DISABLE+x}" ] && [ -x "$ZWRT_DIR/staging_dir/host/bin/ccache" ]; then
+              CCACHE_DIR="$ZWRT_DIR/.ccache" "$ZWRT_DIR/staging_dir/host/bin/ccache" -z || true
+            fi
             make -j$(($(nproc) + 1)) || make -j1 V=s
           '
 
-      - name: Ensure .ccache dir exists for saving
+      - name: Print ccache stats & prepare for saving
+        id: ccache-prep
         if: always() && needs.plan.outputs.no_cache != 'true'
-        run: mkdir -p /workdir/zwrt/.ccache
+        run: |
+          mkdir -p "$ZWRT_DIR/.ccache"
+          if [ -x "$ZWRT_DIR/staging_dir/host/bin/ccache" ]; then
+            bash scripts/run-in-env.sh '
+              CCACHE_DIR="$ZWRT_DIR/.ccache" "$ZWRT_DIR/staging_dir/host/bin/ccache" -s || true
+            '
+          fi
+          CCACHE_KB="$(du -sk "$ZWRT_DIR/.ccache" | awk '{print $1}')"
+          if [ "$CCACHE_KB" -ge 1024 ]; then
+            echo "has_cache=true" >> "$GITHUB_OUTPUT"
+            du -sh "$ZWRT_DIR/.ccache"
+          else
+            echo "has_cache=false" >> "$GITHUB_OUTPUT"
+            echo "[WARN] $ZWRT_DIR/.ccache is only ${CCACHE_KB} KiB (<1 MiB); skipping cache save to avoid overwriting warm ccache."
+          fi
 
       - name: Save ccache (always, preserves progress even on failure)
-        if: always() && needs.plan.outputs.no_cache != 'true'
+        if: always() && needs.plan.outputs.no_cache != 'true' && steps.ccache-prep.outputs.has_cache == 'true'
         uses: actions/cache/save@v4
         with:
           path: /workdir/zwrt/.ccache

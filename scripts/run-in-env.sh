@@ -27,17 +27,25 @@ if [ "${USE_DOCKER:-false}" = "true" ]; then
     -e LC_ALL=C.UTF-8
     -e TZ=UTC
     -e ZWRT_DIR="${ZWRT_DIR:-/workdir/zwrt}"
-    -e CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:-}"
     -e CCACHE_COMPILERCHECK="${CCACHE_COMPILERCHECK:-content}"
-    -e CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-}"
     -e CCACHE_BASEDIR="${CCACHE_BASEDIR:-/workdir/zwrt}"
-    -e CCACHE_DISABLE="${CCACHE_DISABLE:-}"
   )
+  # Only pass optional ccache vars when non-empty. Critically, ccache treats ANY
+  # set boolean env var (even CCACHE_DISABLE="") as true.
+  [ -n "${CCACHE_SLOPPINESS:-}" ] && DOCKER_ARGS+=(-e "CCACHE_SLOPPINESS=${CCACHE_SLOPPINESS}")
+  [ -n "${CCACHE_MAXSIZE:-}" ] && DOCKER_ARGS+=(-e "CCACHE_MAXSIZE=${CCACHE_MAXSIZE}")
+  if [ "${CCACHE_DISABLE:-}" = "1" ] || [ "${CCACHE_DISABLE:-}" = "true" ]; then
+    DOCKER_ARGS+=(-e CCACHE_DISABLE=1)
+  fi
   if [ -n "${GITHUB_WORKSPACE:-}" ] && [ -d "${GITHUB_WORKSPACE}" ]; then
     DOCKER_ARGS+=(-v "${GITHUB_WORKSPACE}:${GITHUB_WORKSPACE}" -e "GITHUB_WORKSPACE=${GITHUB_WORKSPACE}")
   fi
   exec docker run "${DOCKER_ARGS[@]}" "$BUILD_IMAGE" bash -euo pipefail -c "$CMD"
 else
+  # Guard host fallback mode against empty/falsy CCACHE_DISABLE="" too.
+  if [ -z "${CCACHE_DISABLE:-}" ] || [ "${CCACHE_DISABLE:-}" = "0" ] || [ "${CCACHE_DISABLE:-}" = "false" ]; then
+    unset CCACHE_DISABLE
+  fi
   cd "$WORKDIR"
   exec bash -euo pipefail -c "$CMD"
 fi
