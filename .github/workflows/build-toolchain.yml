@@ -29,8 +29,7 @@ env:
   ZWRT_REPO: https://github.com/fxfall/ZWRT.git
   ZWRT_DIR: /workdir/zwrt
   CCACHE_SLOPPINESS: file_macro,locale,time_macros,pch_defines
-  CCACHE_COMPRESS: "1"
-  CCACHE_COMPRESSLEVEL: "6"
+  CCACHE_COMPILERCHECK: content
   CCACHE_MAXSIZE: "2G"
   CCACHE_BASEDIR: /workdir/zwrt
 
@@ -113,6 +112,13 @@ jobs:
             make defconfig
             make prereq
             make tools/download toolchain/download -j$(($(nproc) * 2))
+            SMALL_FILES="$(find dl -maxdepth 2 -type f -size -1024c ! -path "dl/go-mod-cache/*" 2>/dev/null || true)"
+            if [ -n "$SMALL_FILES" ]; then
+              echo "[WARN] Removing suspicious <1KiB files in dl/ and retrying download:"
+              printf "%s\n" "$SMALL_FILES" | xargs -r ls -l
+              printf "%s\n" "$SMALL_FILES" | xargs -r rm -f
+              make tools/download toolchain/download -j$(($(nproc) * 2))
+            fi
           '
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
@@ -120,7 +126,9 @@ jobs:
         if: always() && steps.check.outputs.exists != 'true' && steps.dl-ready.outputs.ready == 'true' && steps.dl-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: /workdir/zwrt/dl
+          path: |
+            /workdir/zwrt/dl
+            !/workdir/zwrt/dl/go-mod-cache
           key: dl-toolchain-${{ steps.meta.outputs.toolchain_key }}
 
       - name: Compile tools + toolchain

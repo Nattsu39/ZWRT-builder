@@ -56,6 +56,12 @@ case "$ACTION" in
   touch)
     echo "=== Refreshing staging_dir stamp timestamps ==="
     cd "$ZWRT_DIR"
+    # Ensure build_dir/host/stamp and tools/include headers stay synced when .prepared is refreshed
+    mkdir -p build_dir/host/stamp staging_dir/host/include/sys
+    if [ -d tools/include ]; then
+      cp -f tools/include/*.h staging_dir/host/include/ 2>/dev/null || true
+      cp -f tools/include/sys/*.h staging_dir/host/include/sys/ 2>/dev/null || true
+    fi
     touch staging_dir/host/.prepared
     find staging_dir/host/stamp -type f -exec touch {} +
     for tc_dir in staging_dir/toolchain-*; do

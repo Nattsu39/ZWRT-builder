@@ -50,6 +50,10 @@ on:
         description: "Also build OpenWrt ImageBuilder (adds ~1-2 min per job)"
         type: boolean
         default: false
+      no_cache:
+        description: "Clean build: skip restoring & overwriting all caches (toolchain, feeds, dl, ccache, go)"
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -72,10 +76,10 @@ env:
   ZWRT_REPO: https://github.com/fxfall/ZWRT.git
   ZWRT_DIR: /workdir/zwrt
   PAGES_URL: https://nattsu39.github.io/ZWRT-builder
+  # Note: OpenWrt rules.mk exports CCACHE_NOCOMPRESS=true; actions/cache already compresses with zstd.
   CCACHE_SLOPPINESS: file_macro,locale,time_macros,pch_defines
-  CCACHE_COMPRESS: "1"
-  CCACHE_COMPRESSLEVEL: "6"
-  CCACHE_MAXSIZE: "4G"
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: "2G"
   CCACHE_BASEDIR: /workdir/zwrt
 
 jobs:
@@ -88,6 +92,7 @@ jobs:
       wifi_driver: ${{ steps.plan.outputs.wifi_driver }}
       publish_release: ${{ steps.plan.outputs.publish_release }}
       publish_apk_repo: ${{ steps.plan.outputs.publish_apk_repo }}
+      no_cache: ${{ steps.plan.outputs.no_cache }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       deploy_pages: ${{ steps.matrix.outputs.deploy_pages }}
       multi_job: ${{ steps.matrix.outputs.multi_job }}
@@ -97,6 +102,7 @@ jobs:
       kernel_version: ${{ steps.meta.outputs.kernel_version }}
       kernel_hash: ${{ steps.meta.outputs.kernel_hash }}
       feeds_hash: ${{ steps.meta.outputs.feeds_hash }}
+      feeds_pinned: ${{ steps.meta.outputs.feeds_pinned }}
       toolchain_key: ${{ steps.meta.outputs.toolchain_key }}
       toolchain_exists: ${{ steps.tc-check.outputs.exists }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
@@ -142,7 +148,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TOOLCHAIN_KEY: ${{ steps.meta.outputs.toolchain_key }}
+          NO_CACHE: ${{ inputs.no_cache || false }}
         run: |
+          if [ "$NO_CACHE" = "true" ]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "[NO-CACHE] Skipping prebuilt toolchain cache — ensure-toolchain will build a fresh toolchain from scratch."
+            exit 0
+          fi
           ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
           if gh release view toolchain-cache -R "$GH_REPO" --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$ASSET"; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
@@ -161,6 +173,8 @@ jobs:
           [ -n "$PUBLISH_RELEASE" ] || PUBLISH_RELEASE="true"
           PUBLISH_APK_REPO="${{ inputs.publish_apk_repo }}"
           [ -n "$PUBLISH_APK_REPO" ] || PUBLISH_APK_REPO="true"
+          NO_CACHE="${{ inputs.no_cache }}"
+          [ -n "$NO_CACHE" ] || NO_CACHE="false"
           BUILD_DATE="$(date -u +%Y%m%d-%H%M)"
           TAG="${TARGET}-${BUILD_DATE}-${{ steps.meta.outputs.zwrt_short_sha }}"
           {
@@ -168,6 +182,7 @@ jobs:
             echo "wifi_driver=${WIFI_DRIVER}"
             echo "publish_release=${PUBLISH_RELEASE}"
             echo "publish_apk_repo=${PUBLISH_APK_REPO}"
+            echo "no_cache=${NO_CACHE}"
             echo "release_tag=${TAG}"
           } >> "$GITHUB_OUTPUT"
 
@@ -204,6 +219,7 @@ jobs:
           git -C "$ZWRT_DIR" checkout FETCH_HEAD
 
       - name: Restore dl/ cache
+        if: needs.plan.outputs.no_cache != 'true'
         id: dl-cache
         uses: actions/cache/restore@v4
         with:
@@ -221,11 +237,18 @@ jobs:
             make defconfig
             make prereq
             make tools/download toolchain/download -j$(($(nproc) * 2))
+            SMALL_FILES="$(find dl -maxdepth 2 -type f -size -1024c ! -path "dl/go-mod-cache/*" 2>/dev/null || true)"
+            if [ -n "$SMALL_FILES" ]; then
+              echo "[WARN] Removing suspicious <1KiB files in dl/ and retrying download:"
+              printf "%s\n" "$SMALL_FILES" | xargs -r ls -l
+              printf "%s\n" "$SMALL_FILES" | xargs -r rm -f
+              make tools/download toolchain/download -j$(($(nproc) * 2))
+            fi
           '
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Save dl/ cache
-        if: always() && steps.dl-ready.outputs.ready == 'true' && steps.dl-cache.outputs.cache-hit != 'true'
+        if: always() && needs.plan.outputs.no_cache != 'true' && steps.dl-ready.outputs.ready == 'true' && steps.dl-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -234,20 +257,38 @@ jobs:
           key: dl-toolchain-${{ needs.plan.outputs.toolchain_key }}
 
       - name: Compile tools + toolchain
+        env:
+          CCACHE_DISABLE: ${{ needs.plan.outputs.no_cache == 'true' && '1' || '' }}
         run: |
           bash scripts/run-in-env.sh '
             make tools/install -j$(($(nproc) + 1)) || make tools/install -j1 V=s
             make toolchain/install -j$(($(nproc) + 1)) || make toolchain/install -j1 V=s
           '
 
-      - name: Pack & upload toolchain cache to GitHub Release
+      - name: Pack toolchain tarball
+        env:
+          TOOLCHAIN_KEY: ${{ needs.plan.outputs.toolchain_key }}
+        run: |
+          ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
+          TARBALL="/tmp/${ASSET}"
+          bash scripts/run-in-env.sh "bash '${GITHUB_WORKSPACE}/scripts/toolchain-cache.sh' pack '${ZWRT_DIR}' '${TARBALL}'"
+
+      - name: Upload fresh toolchain artifact (no_cache mode)
+        if: needs.plan.outputs.no_cache == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolchain-fresh
+          path: /tmp/toolchain-${{ needs.plan.outputs.toolchain_key }}.tar.zst
+          retention-days: 1
+
+      - name: Upload toolchain cache to GitHub Release
+        if: needs.plan.outputs.no_cache != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TOOLCHAIN_KEY: ${{ needs.plan.outputs.toolchain_key }}
         run: |
           ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
           TARBALL="/tmp/${ASSET}"
-          bash scripts/run-in-env.sh "bash '${GITHUB_WORKSPACE}/scripts/toolchain-cache.sh' pack '${ZWRT_DIR}' '${TARBALL}'"
 
           if ! gh release view toolchain-cache -R "$GH_REPO" >/dev/null 2>&1; then
             gh release create toolchain-cache \
@@ -319,32 +360,42 @@ jobs:
           echo "config_hash=$(sha256sum "$CFG_FILE" | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
       - name: Restore feeds/ cache
+        if: needs.plan.outputs.no_cache != 'true'
         id: feeds-cache
         uses: actions/cache/restore@v4
         with:
           path: /workdir/zwrt/feeds
-          key: feeds-${{ needs.plan.outputs.feeds_hash }}
+          key: ${{ needs.plan.outputs.feeds_pinned == 'true' && format('feeds-pinned-{0}', needs.plan.outputs.feeds_hash) || format('feeds-float-{0}-{1}', needs.plan.outputs.feeds_hash, github.run_id) }}
+          restore-keys: ${{ needs.plan.outputs.feeds_pinned == 'true' && format('feeds-pinned-{0}', needs.plan.outputs.feeds_hash) || format('feeds-float-{0}-', needs.plan.outputs.feeds_hash) }}
 
       - name: Update and install feeds
         id: feeds-ready
         run: |
-          cd "$ZWRT_DIR"
-          if [ "${{ steps.feeds-cache.outputs.cache-hit }}" != "true" ]; then
-            ./scripts/feeds update -a
+          if [ "${{ needs.plan.outputs.no_cache }}" != "true" ] \
+             && [ "${{ needs.plan.outputs.feeds_pinned }}" = "true" ] \
+             && [ "${{ steps.feeds-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "[OK] feeds/ restored from pinned cache (hash=${{ needs.plan.outputs.feeds_hash }}); skipping feeds update."
+            bash scripts/run-in-env.sh './scripts/feeds install -a'
           else
-            echo "[OK] feeds/ restored from cache (hash=${{ needs.plan.outputs.feeds_hash }}); skipping feeds update."
+            if [ "${{ needs.plan.outputs.feeds_pinned }}" != "true" ]; then
+              echo "[INFO] feeds.conf.default contains floating ref(s); running incremental feeds update -a."
+            fi
+            bash scripts/run-in-env.sh '
+              ./scripts/feeds update -a
+              ./scripts/feeds install -a
+            '
           fi
-          ./scripts/feeds install -a
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Save feeds/ cache
-        if: steps.feeds-ready.outputs.ready == 'true' && steps.feeds-cache.outputs.cache-hit != 'true'
+        if: needs.plan.outputs.no_cache != 'true' && steps.feeds-ready.outputs.ready == 'true' && steps.feeds-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /workdir/zwrt/feeds
-          key: feeds-${{ needs.plan.outputs.feeds_hash }}
+          key: ${{ needs.plan.outputs.feeds_pinned == 'true' && format('feeds-pinned-{0}', needs.plan.outputs.feeds_hash) || format('feeds-float-{0}-{1}', needs.plan.outputs.feeds_hash, github.run_id) }}
 
       - name: Restore dl/ source cache
+        if: needs.plan.outputs.no_cache != 'true'
         id: dl-cache
         uses: actions/cache/restore@v4
         with:
@@ -358,6 +409,7 @@ jobs:
             dl-
 
       - name: Restore ccache
+        if: needs.plan.outputs.no_cache != 'true'
         id: ccache-restore
         uses: actions/cache/restore@v4
         with:
@@ -367,9 +419,9 @@ jobs:
             ccache-${{ matrix.cache_scope }}-${{ needs.plan.outputs.toolchain_key }}-
             ccache-pon-nowifi-${{ needs.plan.outputs.toolchain_key }}-
             ccache-zte_f7005mv3-${{ needs.plan.outputs.toolchain_key }}-
-            ccache-${{ matrix.cache_scope }}-
 
       - name: Restore Go build & module cache
+        if: needs.plan.outputs.no_cache != 'true'
         id: go-cache-restore
         uses: actions/cache/restore@v4
         with:
@@ -383,14 +435,26 @@ jobs:
             gocache-zte_f7005mv3-${{ needs.plan.outputs.feeds_hash }}-
             gocache-
 
+      - name: Download fresh toolchain artifact (no_cache mode)
+        if: needs.plan.outputs.no_cache == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: toolchain-fresh
+          path: /tmp
+
       - name: Download & restore prebuilt toolchain cache
         env:
           GH_TOKEN: ${{ github.token }}
           TOOLCHAIN_KEY: ${{ needs.plan.outputs.toolchain_key }}
+          NO_CACHE: ${{ needs.plan.outputs.no_cache }}
         run: |
           ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
-          echo "Downloading ${ASSET} from release toolchain-cache..."
-          gh release download toolchain-cache -R "$GH_REPO" -p "$ASSET" -D /tmp --clobber
+          if [ "$NO_CACHE" != "true" ]; then
+            echo "Downloading ${ASSET} from release toolchain-cache..."
+            gh release download toolchain-cache -R "$GH_REPO" -p "$ASSET" -D /tmp --clobber
+          else
+            echo "[NO-CACHE] Restoring freshly built ${ASSET} from current workflow run..."
+          fi
           bash scripts/toolchain-cache.sh restore "$ZWRT_DIR" "/tmp/${ASSET}"
           rm -f "/tmp/${ASSET}"
 
@@ -436,12 +500,18 @@ jobs:
         run: |
           bash scripts/run-in-env.sh '
             make download -j$(($(nproc) * 2))
-            find dl -size -1024c -exec ls -l {} \;
+            SMALL_FILES="$(find dl -maxdepth 2 -type f -size -1024c ! -path "dl/go-mod-cache/*" 2>/dev/null || true)"
+            if [ -n "$SMALL_FILES" ]; then
+              echo "[WARN] Removing suspicious <1KiB files in dl/ and retrying download:"
+              printf "%s\n" "$SMALL_FILES" | xargs -r ls -l
+              printf "%s\n" "$SMALL_FILES" | xargs -r rm -f
+              make download -j$(($(nproc) * 2))
+            fi
           '
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Save dl/ source cache
-        if: steps.dl-ready.outputs.ready == 'true' && steps.dl-cache.outputs.cache-hit != 'true'
+        if: needs.plan.outputs.no_cache != 'true' && steps.dl-ready.outputs.ready == 'true' && steps.dl-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -450,18 +520,20 @@ jobs:
           key: dl-${{ matrix.cache_scope }}-${{ steps.cfg.outputs.config_hash }}-${{ needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.kernel_hash }}
 
       - name: Compile firmware
+        env:
+          CCACHE_DISABLE: ${{ needs.plan.outputs.no_cache == 'true' && '1' || '' }}
         run: |
-          echo "=== Building ${{ matrix.id }} (${{ matrix.profiles }}, wifi=${{ matrix.wifi }}, docker=${USE_DOCKER}) ==="
+          echo "=== Building ${{ matrix.id }} (${{ matrix.profiles }}, wifi=${{ matrix.wifi }}, docker=${USE_DOCKER}, no_cache=${{ needs.plan.outputs.no_cache }}) ==="
           bash scripts/run-in-env.sh '
             make -j$(($(nproc) + 1)) || make -j1 V=s
           '
 
       - name: Ensure .ccache dir exists for saving
-        if: always()
+        if: always() && needs.plan.outputs.no_cache != 'true'
         run: mkdir -p /workdir/zwrt/.ccache
 
       - name: Save ccache (always, preserves progress even on failure)
-        if: always()
+        if: always() && needs.plan.outputs.no_cache != 'true'
         uses: actions/cache/save@v4
         with:
           path: /workdir/zwrt/.ccache
@@ -469,7 +541,7 @@ jobs:
 
       - name: Prepare Go build & module cache for saving
         id: go-cache-prep
-        if: always()
+        if: always() && needs.plan.outputs.no_cache != 'true'
         run: |
           GO_BUILD_DIR="/workdir/zwrt/tmp/go-build"
           GO_MOD_DIR="/workdir/zwrt/dl/go-mod-cache"
@@ -478,8 +550,35 @@ jobs:
 
           GO_BUILD_MB="$(du -sm "$GO_BUILD_DIR" | awk '{print $1}')"
           if [ "$GO_BUILD_MB" -gt 1536 ]; then
-            echo "Trimming go-build cache (${GO_BUILD_MB} MiB > 1536 MiB)..."
-            find "$GO_BUILD_DIR" -type f -mtime +7 -delete 2>/dev/null || true
+            echo "Trimming go-build cache (${GO_BUILD_MB} MiB > 1536 MiB -> target 1280 MiB via LRU)..."
+            python3 - "$GO_BUILD_DIR" 1280 <<'PY'
+          import os, sys
+          root = sys.argv[1]
+          target_bytes = int(sys.argv[2]) * 1024 * 1024
+          entries = []
+          total = 0
+          for dirpath, _, filenames in os.walk(root):
+              for fn in filenames:
+                  p = os.path.join(dirpath, fn)
+                  try:
+                      st = os.stat(p)
+                  except OSError:
+                      continue
+                  entries.append((st.st_mtime, st.st_size, p))
+                  total += st.st_size
+          entries.sort(key=lambda x: x[0])
+          removed = 0
+          for _, sz, p in entries:
+              if total <= target_bytes:
+                  break
+              try:
+                  os.remove(p)
+                  total -= sz
+                  removed += 1
+              except OSError:
+                  pass
+          print(f"Removed {removed} oldest go-build cache files; remaining ~{total // (1024 * 1024)} MiB.")
+          PY
           fi
 
           if [ -n "$(find "$GO_BUILD_DIR" "$GO_MOD_DIR" -type f -print -quit 2>/dev/null)" ]; then
@@ -490,7 +589,7 @@ jobs:
           fi
 
       - name: Save Go build & module cache (always)
-        if: always() && steps.go-cache-prep.outputs.has_cache == 'true'
+        if: always() && needs.plan.outputs.no_cache != 'true' && steps.go-cache-prep.outputs.has_cache == 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -549,7 +648,8 @@ jobs:
             echo "- **Wi-Fi Driver**: \`${{ matrix.wifi }}\`"
             echo "- **Upstream ZWRT**: \`${{ needs.plan.outputs.zwrt_short_sha }}\` (Linux \`${{ needs.plan.outputs.kernel_version }}\`)"
             echo "- **Docker Build Env**: \`${USE_DOCKER:-false}\` (\`${BUILD_IMAGE}\`)"
-            echo "- **Feeds Cache Hit**: \`${{ steps.feeds-cache.outputs.cache-hit || 'false' }}\`"
+            echo "- **No-Cache Clean Build**: \`${{ needs.plan.outputs.no_cache }}\`"
+            echo "- **Feeds Pinned**: \`${{ needs.plan.outputs.feeds_pinned }}\` (Cache Hit: \`${{ steps.feeds-cache.outputs.cache-hit || 'false' }}\`)"
             echo "- **Go Cache Restored**: \`${{ steps.go-cache-restore.outputs.cache-matched-key != '' }}\`"
             echo "- **Staged Online APK Repo**: \`${{ matrix.apk_repo }}\`"
             echo ""
