@@ -57,8 +57,9 @@
    - `ensure-toolchain` 前置步骤保证仅在缓存未命中时构建并上传一次工具链，避免多 Job 重复编译。
 4. **多级增量缓存**
    - `feeds/`、`dl/`（排除 `dl/go-mod-cache`）、`ccache`（4 GiB + `zstd` + 跨 Scope 回退复用）、OpenWrt Go 缓存（`tmp/go-build` + `dl/go-mod-cache`）。
-5. **精简固件 + GitHub Pages 门户与在线 APK 软件源（不预置进固件）**
-   - `configs/optional-packages.config` 中的扩展包以 `=m` 编译并部署至 **https://nattsu39.github.io/ZWRT-builder/**。
+5. **精简固件 + GitHub Pages 门户与预置在线 APK 软件源**
+   - `configs/optional-packages.config` 中的扩展包以 `=m` 编译（不预装进固件）并部署至 **https://nattsu39.github.io/ZWRT-builder/**。
+   - 同时在固件编译阶段通过 `scripts/gen-apk-repo-list.py` 自动将本项目软件源写入固件 `/etc/apk/repositories.d/zwrt-builder.list`（连同签名公钥 `/etc/apk/keys/public-key.pem`）。
    - Pages 首页同时集成：
      - **版本状态卡片**：展示当前编译的 `fxfall/ZWRT` Commit SHA、远程 `fxfall/ZWRT@master` 最新 Commit SHA（实时检测是否落后）以及当前 `ZWRT-builder` 工作流 Commit SHA；
      - **最新固件下载列表**：自动汇总所有 GitHub Releases 中各机型（及无线 `mt76`/`mtwifi` 变体）的最新 `sysupgrade.bin` / `initramfs.itb` 直链；
@@ -96,24 +97,31 @@
     ├── compute-keys.sh      # 计算确定性缓存 Key
     ├── toolchain-cache.sh   # 工具链打包、解压与 stamp 时间戳同步
     ├── stage-apk-repo.sh    # 汇总 .apk 与 packages.adb 并调用 Pages 站点生成器
+    ├── gen-apk-repo-list.py # 编译时按有效配置生成并注入 /etc/apk/repositories.d/zwrt-builder.list
     └── build-pages-site.py  # 生成 Pages 首页（最新固件、编译/远程 SHA、可搜索包目录树与子目录页）
 ```
 
 ---
 
-## 设备端按需使用在线 APK 软件源
+## 设备端使用预置的在线 APK 软件源
 
-固件本身保持纯净，**未预置本软件源**。如需按需安装 `configs/optional-packages.config` 中的软件包，在设备 SSH 中执行：
+扩展包默认不预装进固件镜像（保持体积精简），但**编译时已将本项目软件源 `/etc/apk/repositories.d/zwrt-builder.list` 与签名公钥 `/etc/apk/keys/public-key.pem` 预置到固件中**。刷机后在设备 SSH 或 LuCI 软件包页面直接更新即可按需安装 `configs/optional-packages.config` 中的软件包：
 
 ```sh
-wget -qO /etc/apk/repositories.d/zwrt-builder.list https://nattsu39.github.io/ZWRT-builder/zwrt-builder.list
 apk update
 
 # 示例：按需安装 ZTE IPTV 或 Prism 插件
 apk add luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn
 ```
 
-> 闭源 `mtwifi` 固件因内核配置不同，仅建议从在线源安装纯用户态/LuCI 包，避免安装 `kmod-*` 内核模块。
+如需手动重置或覆盖软件源列表，可执行：
+
+```sh
+wget -qO /etc/apk/repositories.d/zwrt-builder.list https://nattsu39.github.io/ZWRT-builder/zwrt-builder.list
+apk update
+```
+
+> 闭源 `mtwifi` 固件因内核配置不同，编译时已自动注释 `/etc/apk/repositories.d/zwrt-builder.list` 中的 `targets/` 内核模块源，仅保留用户态 / LuCI 源，避免误装不兼容的 `kmod-*` 内核模块。
 
 ---
 

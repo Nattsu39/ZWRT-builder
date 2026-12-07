@@ -92,10 +92,10 @@ def build_readme(
             "Documentation & Safety Redlines:",
             "  https://github.com/fxfall/ZWRT/blob/master/docs/README.md",
             "",
-            "Online Optional APK Repository (not pre-configured in firmware):",
+            "Online Optional APK Repository (pre-configured in /etc/apk/repositories.d/zwrt-builder.list):",
             "  https://nattsu39.github.io/ZWRT-builder/",
-            "  wget -qO /etc/apk/repositories.d/zwrt-builder.list https://nattsu39.github.io/ZWRT-builder/zwrt-builder.list",
-            "  apk update",
+            "  apk update && apk add <package-name>",
+            "  (To refresh manually: wget -qO /etc/apk/repositories.d/zwrt-builder.list https://nattsu39.github.io/ZWRT-builder/zwrt-builder.list)",
             "",
         ]
     )

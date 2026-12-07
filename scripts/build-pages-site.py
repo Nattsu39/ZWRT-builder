@@ -9,7 +9,7 @@ Outputs inside <site_dir>:
                              4. Searchable collapsible package directory tree with direct single-file downloads
   - releases.json          Structured latest-firmware-per-device & recent releases metadata
   - packages-tree.json     Structured directory tree of all .apk & packages.adb files
-  - zwrt-builder.list      APK repositories list (not pre-configured in firmware)
+  - zwrt-builder.list      APK repositories list (pre-configured in firmware at /etc/apk/repositories.d/zwrt-builder.list)
   - <feed_dir>/index.html  Static directory listing for every feed folder (prevents 404 on direct browse)
 """
 
@@ -575,21 +575,25 @@ def render_index_html(meta: dict[str, Any], feeds: list[dict[str, Any]], base_ur
 
   <!-- 3. Online APK Software Repository -->
   <h2>
-    <span>在线 APK 软件源（按需启用，固件默认未预置）</span>
+    <span>在线 APK 软件源（编译时已预置到固件）</span>
     <span class="muted">共 {total_apks} 个 <code>.apk</code></span>
   </h2>
   <p class="muted" style="margin:.25rem 0 .6rem">
-    本流水线固件已内置对应签名公钥 <code>/etc/apk/keys/public-key.pem</code>。闭源 <code>mtwifi</code> 固件因内核配置差异具有不同 <code>vermagic</code>，仅建议从在线源安装用户态 / LuCI 包，避免安装 <code>kmod-*</code>。
+    本流水线固件编译时已预置软件源配置 <code>/etc/apk/repositories.d/zwrt-builder.list</code> 与对应签名公钥 <code>/etc/apk/keys/public-key.pem</code>，刷入后直接运行 <code>apk update</code> 即可按需安装。闭源 <code>mtwifi</code> 固件已自动注释其中的 <code>targets/</code> 内核模块源，仅保留用户态 / LuCI 源，避免安装 <code>kmod-*</code>。
   </p>
   <div class="toolbar" style="margin-bottom:.4rem">
-    <button class="btn btn-sm" type="button" data-copy="wget -qO /etc/apk/repositories.d/zwrt-builder.list {esc(base_url)}/zwrt-builder.list &amp;&amp; apk update">复制启用命令</button>
+    <button class="btn btn-sm" type="button" data-copy="apk update">复制更新命令</button>
+    <button class="btn btn-sm" type="button" data-copy="wget -qO /etc/apk/repositories.d/zwrt-builder.list {esc(base_url)}/zwrt-builder.list &amp;&amp; apk update">复制重置软件源命令</button>
     <a class="btn btn-sm" href="zwrt-builder.list" download>下载 zwrt-builder.list</a>
     <a class="btn btn-sm" href="public-key.pem" download>下载 public-key.pem</a>
     <a class="btn btn-sm" href="releases.json">releases.json</a>
     <a class="btn btn-sm" href="packages-tree.json">packages-tree.json</a>
   </div>
-  <pre>wget -qO /etc/apk/repositories.d/zwrt-builder.list {esc(base_url)}/zwrt-builder.list
-apk update</pre>
+  <pre># 固件已内置软件源与公钥，刷机后直接更新并按需安装：
+apk update
+
+# 如需手动覆盖/更新软件源列表：
+wget -qO /etc/apk/repositories.d/zwrt-builder.list {esc(base_url)}/zwrt-builder.list &amp;&amp; apk update</pre>
 
   <div class="table-wrap">
     <table>

@@ -461,7 +461,7 @@ jobs:
           bash scripts/toolchain-cache.sh restore "$ZWRT_DIR" "/tmp/${ASSET}"
           rm -f "/tmp/${ASSET}"
 
-      - name: Configure persistent APK signing key (no pre-configured feed URL in firmware)
+      - name: Configure persistent APK signing key
         env:
           APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
         run: |
@@ -474,11 +474,35 @@ jobs:
             echo "[WARN] APK_SIGNING_KEY secret not set; OpenWrt will generate an ephemeral key."
           fi
 
-      - name: Configure .config & touch toolchain stamps
+      - name: Configure .config, pre-installed APK feed & touch toolchain stamps
         env:
           CFG_FILE: ${{ steps.cfg.outputs.config_file }}
           WIFI_MODE: ${{ matrix.wifi }}
+          APK_REPO: ${{ matrix.apk_repo }}
         run: |
+          if [ "$APK_REPO" != "true" ]; then
+            PROBE_PROFILE="zte_f7005mv3"
+            PROBE_MODE="single"
+            if [ -f "configs/optional-packages.config" ]; then
+              bash scripts/gen-config.sh \
+                --mode "$PROBE_MODE" \
+                --profiles "$PROBE_PROFILE" \
+                --wifi none \
+                --apk-repo true \
+                --build-ib false \
+                --out /tmp/apk-probe.config
+            else
+              cp "$CFG_FILE" /tmp/apk-probe.config
+            fi
+            cp /tmp/apk-probe.config "$ZWRT_DIR/.config"
+            bash scripts/run-in-env.sh 'make defconfig'
+            python3 scripts/gen-apk-repo-list.py \
+              --zwrt-dir "$ZWRT_DIR" \
+              --base-url "$PAGES_URL" \
+              --wifi "$WIFI_MODE"
+            rm -f /tmp/apk-probe.config
+          fi
+
           cp "$CFG_FILE" "$ZWRT_DIR/.config"
           bash scripts/run-in-env.sh "
             make defconfig
@@ -497,6 +521,13 @@ jobs:
               echo '[OK] Verified proprietary mtwifi Wi-Fi driver selection.'
             fi
           "
+
+          if [ "$APK_REPO" = "true" ]; then
+            python3 scripts/gen-apk-repo-list.py \
+              --zwrt-dir "$ZWRT_DIR" \
+              --base-url "$PAGES_URL" \
+              --wifi "$WIFI_MODE"
+          fi
 
       - name: Download package sources
         id: dl-ready
@@ -621,9 +652,14 @@ jobs:
             /workdir/zwrt/dl/go-mod-cache
           key: gocache-${{ matrix.cache_scope }}-${{ needs.plan.outputs.feeds_hash }}-${{ github.run_id }}
 
-      - name: Pack raw APK repository for GitHub Pages deployment
+      - name: Verify pre-configured APK feed & pack raw APK repository for GitHub Pages deployment
         if: matrix.apk_repo == true
         run: |
+          python3 scripts/gen-apk-repo-list.py \
+            --zwrt-dir "$ZWRT_DIR" \
+            --base-url "$PAGES_URL" \
+            --wifi "${{ matrix.wifi }}" \
+            --verify "$ZWRT_DIR/files/etc/apk/repositories.d/zwrt-builder.list" || true
           mkdir -p /tmp/apk-repo-upload
           ITEMS=()
           [ -d "$ZWRT_DIR/bin/targets/zte/zx279133/packages" ] && ITEMS+=("bin/targets/zte/zx279133/packages")
@@ -676,6 +712,7 @@ jobs:
             echo "- **Feeds Pinned**: \`${{ needs.plan.outputs.feeds_pinned }}\` (Cache Hit: \`${{ steps.feeds-cache.outputs.cache-hit || 'false' }}\`)"
             echo "- **Go Cache Restored**: \`${{ steps.go-cache-restore.outputs.cache-matched-key != '' }}\`"
             echo "- **Staged Online APK Repo**: \`${{ matrix.apk_repo }}\`"
+            echo "- **Pre-configured System APK Feed**: \`${PAGES_URL}/\` (\`/etc/apk/repositories.d/zwrt-builder.list\`)"
             echo ""
             echo "#### Output Files"
             echo '```'
@@ -740,13 +777,18 @@ jobs:
             echo "- \`zte_g7615\` 因上游暂缓 \`sysupgrade.bin\` 生成，其整合包内仅含 \`initramfs.itb\` 内存引导镜像。"
             if [ "$DEPLOY_PAGES" = "true" ]; then
               echo ""
-              echo "### 按需启用在线 APK 软件源（固件默认未预置）"
+              echo "### 在线 APK 软件源（编译时已预置）"
               echo "在线源地址：${PAGES_URL}/"
+              echo "固件已预置 \`/etc/apk/repositories.d/zwrt-builder.list\` 与签名公钥 \`/etc/apk/keys/public-key.pem\`，刷入后直接执行："
               echo '```sh'
-              echo "wget -qO /etc/apk/repositories.d/zwrt-builder.list ${PAGES_URL}/zwrt-builder.list"
               echo "apk update"
+              echo "apk add <package-name>"
               echo '```'
-              echo "> 注：闭源 \`mtwifi\` 固件因内核 Kconfig 差异具有不同 \`vermagic\`，在线源中的 \`kmod-*\` 仅保证与标准/无 \`mtwifi\` 内核（如 \`zte_f7005mv3\`）兼容。"
+              echo "如需手动重置或覆盖软件源列表，可执行："
+              echo '```sh'
+              echo "wget -qO /etc/apk/repositories.d/zwrt-builder.list ${PAGES_URL}/zwrt-builder.list && apk update"
+              echo '```'
+              echo "> 注：闭源 \`mtwifi\` 固件因内核 Kconfig 差异具有不同 \`vermagic\`，编译时已自动注释其中的 \`targets/...\` 内核模块源，仅保留用户态 / LuCI 源（\`packages/aarch64_cortex-a53/*\`）。"
             fi
             echo ""
             if [ -s release-assets/sha256sums.txt ]; then
