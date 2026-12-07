@@ -1,0 +1,187 @@
+name: Poll Upstream ZWRT Updates
+
+on:
+  schedule:
+    # Poll upstream fxfall/ZWRT@master every hour (at :17 to avoid top-of-hour queue congestion)
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Override target for this check (empty = repo var AUTO_BUILD_TARGET or 'all')"
+        type: string
+        default: "wll"
+      wifi_driver:
+        description: "Override wifi_driver for this check (empty = repo var AUTO_BUILD_WIFI_DRIVER or 'both')"
+        type: string
+        default: "both"
+      force_trigger:
+        description: "Trigger build-firmware.yml even if this upstream commit was already built/polled"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: poll-upstream-zwrt
+  cancel-in-progress: false
+
+env:
+  GH_REPO: ${{ github.repository }}
+  ZWRT_REPO: https://github.com/fxfall/ZWRT.git
+  ZWRT_BRANCH: master
+
+jobs:
+  poll:
+    name: Check fxfall/ZWRT@master for New Commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Resolve upstream HEAD SHA & build parameters
+        id: upstream
+        run: |
+          TARGET="${{ inputs.target }}"
+          [ -n "$TARGET" ] || TARGET="${{ vars.AUTO_BUILD_TARGET }}"
+          [ -n "$TARGET" ] || TARGET="all"
+
+          WIFI_DRIVER="${{ inputs.wifi_driver }}"
+          [ -n "$WIFI_DRIVER" ] || WIFI_DRIVER="${{ vars.AUTO_BUILD_WIFI_DRIVER }}"
+          [ -n "$WIFI_DRIVER" ] || WIFI_DRIVER="both"
+
+          UPSTREAM_SHA="$(git ls-remote "$ZWRT_REPO" "refs/heads/${ZWRT_BRANCH}" | awk 'NR==1 {print $1}')"
+          if ! printf '%s\n' "$UPSTREAM_SHA" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "ERROR: Failed to resolve valid 40-char SHA from ${ZWRT_REPO} (${ZWRT_BRANCH}): '${UPSTREAM_SHA}'" >&2
+            exit 1
+          fi
+          UPSTREAM_SHORT="${UPSTREAM_SHA:0:8}"
+
+          echo "Upstream ${ZWRT_REPO}@${ZWRT_BRANCH}: ${UPSTREAM_SHA}"
+          echo "Auto-build config: target=${TARGET}, wifi_driver=${WIFI_DRIVER}"
+
+          {
+            echo "sha=${UPSTREAM_SHA}"
+            echo "short_sha=${UPSTREAM_SHORT}"
+            echo "target=${TARGET}"
+            echo "wifi_driver=${WIFI_DRIVER}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check poll deduplication cache for this upstream SHA
+        id: poll-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/upstream-poll-state
+          key: upstream-poll-${{ steps.upstream.outputs.target }}-${{ steps.upstream.outputs.wifi_driver }}-${{ steps.upstream.outputs.sha }}
+
+      - name: Decide whether to trigger build-firmware.yml
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
+          TARGET: ${{ steps.upstream.outputs.target }}
+          WIFI_DRIVER: ${{ steps.upstream.outputs.wifi_driver }}
+          CACHE_HIT: ${{ steps.poll-cache.outputs.cache-hit }}
+          FORCE_TRIGGER: ${{ inputs.force_trigger || false }}
+        run: |
+          ACTIVE_RUNS="$(gh api "repos/${GH_REPO}/actions/workflows/build-firmware.yml/runs?per_page=20" | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          active_statuses = {"queued", "in_progress", "waiting", "pending", "requested"}
+          runs = [r for r in data.get("workflow_runs", []) if r.get("status") in active_statuses]
+          for r in runs:
+              print(f"[ACTIVE] run_id={r.get(\"id\")} status={r.get(\"status\")} event={r.get(\"event\")} url={r.get(\"html_url\")}", file=sys.stderr)
+          print(len(runs))
+          ')"
+
+          MATCHED_TAG="$(gh api "repos/${GH_REPO}/releases?per_page=30" | python3 -c '
+          import json, re, sys
+          target = sys.argv[1]
+          full_sha = sys.argv[2].lower()
+          short_sha = full_sha[:8]
+          releases = json.load(sys.stdin)
+          for r in releases:
+              if r.get("draft"):
+                  continue
+              tag = r.get("tag_name") or ""
+              if tag == "toolchain-cache" or tag.startswith("toolchain-"):
+                  continue
+              if not (tag.startswith(f"{target}-") or tag.startswith("all-")):
+                  continue
+              body = (r.get("body") or "").lower()
+              if f"fxfall/zwrt/commit/{full_sha}" in body or re.search(rf"-{re.escape(short_sha)}$", tag.lower()):
+                  print(tag)
+                  break
+          ' "$TARGET" "$UPSTREAM_SHA")"
+
+          SHOULD_TRIGGER="false"
+          REASON=""
+          if [ "$FORCE_TRIGGER" = "true" ]; then
+            SHOULD_TRIGGER="true"
+            REASON="force_trigger=true requested via workflow_dispatch"
+          elif [ "$ACTIVE_RUNS" -gt 0 ]; then
+            REASON="build-firmware.yml already has ${ACTIVE_RUNS} active run(s); deferring until it finishes"
+          elif [ "$CACHE_HIT" = "true" ]; then
+            REASON="Commit ${UPSTREAM_SHA:0:8} was already triggered in a previous poll (dedup cache hit)"
+          elif [ -n "$MATCHED_TAG" ]; then
+            REASON="Release ${MATCHED_TAG} already exists for commit ${UPSTREAM_SHA:0:8}"
+          else
+            SHOULD_TRIGGER="true"
+            REASON="New upstream commit ${UPSTREAM_SHA:0:8} detected with no active build or existing release"
+          fi
+
+          echo "Decision: should_trigger=${SHOULD_TRIGGER} (${REASON})"
+          {
+            echo "should_trigger=${SHOULD_TRIGGER}"
+            echo "reason=${REASON}"
+            echo "matched_tag=${MATCHED_TAG}"
+            echo "active_runs=${ACTIVE_RUNS}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Trigger Build ZWRT Firmware workflow
+        id: dispatch
+        if: steps.decide.outputs.should_trigger == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
+          TARGET: ${{ steps.upstream.outputs.target }}
+          WIFI_DRIVER: ${{ steps.upstream.outputs.wifi_driver }}
+        run: |
+          TARGET_REF="${GITHUB_REF_NAME:-main}"
+          echo "Dispatching build-firmware.yml on ref=${TARGET_REF} for zwrt_ref=${UPSTREAM_SHA} (target=${TARGET}, wifi_driver=${WIFI_DRIVER})..."
+          gh workflow run build-firmware.yml \
+            -R "$GH_REPO" \
+            --ref "$TARGET_REF" \
+            -f target="$TARGET" \
+            -f wifi_driver="$WIFI_DRIVER" \
+            -f zwrt_ref="$UPSTREAM_SHA" \
+            -f publish_release=true \
+            -f publish_apk_repo=true
+
+      - name: Prepare poll deduplication marker
+        if: steps.decide.outputs.should_trigger == 'true' && steps.dispatch.outcome == 'success' && steps.poll-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/upstream-poll-state
+          printf '%s\n' "${{ steps.upstream.outputs.sha }}" > /tmp/upstream-poll-state/sha.txt
+          date -u +%Y-%m-%dT%H:%M:%SZ > /tmp/upstream-poll-state/dispatched_at.txt
+
+      - name: Save poll deduplication cache
+        if: steps.decide.outputs.should_trigger == 'true' && steps.dispatch.outcome == 'success' && steps.poll-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/upstream-poll-state
+          key: upstream-poll-${{ steps.upstream.outputs.target }}-${{ steps.upstream.outputs.wifi_driver }}-${{ steps.upstream.outputs.sha }}
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "### Upstream Poll Summary (\`fxfall/ZWRT@${ZWRT_BRANCH}\`)"
+            echo "- **Upstream Commit**: [\`${{ steps.upstream.outputs.short_sha }}\`](https://github.com/fxfall/ZWRT/commit/${{ steps.upstream.outputs.sha }})"
+            echo "- **Target / Wi-Fi**: \`${{ steps.upstream.outputs.target }}\` / \`${{ steps.upstream.outputs.wifi_driver }}\`"
+            echo "- **Triggered Build**: \`${{ steps.decide.outputs.should_trigger }}\`"
+            echo "- **Reason**: ${{ steps.decide.outputs.reason }}"
+            echo "- **Active Firmware Runs**: \`${{ steps.decide.outputs.active_runs }}\`"
+            echo "- **Matched Release**: \`${{ steps.decide.outputs.matched_tag || 'none' }}\`"
+            echo "- **Dedup Cache Hit**: \`${{ steps.poll-cache.outputs.cache-hit || 'false' }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

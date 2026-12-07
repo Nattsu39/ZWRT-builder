@@ -75,7 +75,8 @@
 ├── .github/workflows/
 │   ├── build-docker-env.yml # 预构建 Ubuntu 24.04 x86_64 Docker 编译环境（推送至 GHCR）
 │   ├── build-firmware.yml   # 全机型 / 单机型 / 双无线驱动主编译与发布流水线
-│   └── build-toolchain.yml  # 工具链缓存独立构建 / 每周巡检流水线
+│   ├── build-toolchain.yml  # 工具链缓存独立构建 / 每周巡检流水线
+│   └── poll-upstream.yml    # 每小时轮询 fxfall/ZWRT@master 更新并在有新提交时自动触发编译
 ├── docker/
 │   └── Dockerfile           # 预装全部 ZWRT 编译依赖的 Docker 环境定义
 ├── configs/
@@ -126,6 +127,9 @@ apk update
 ---
 
 ## 使用方式（`gh` CLI）
+
+> [!NOTE]
+> **自动轮询上游更新**：`poll-upstream.yml` 每小时（`:17` 分）自动检测 `fxfall/ZWRT@master` 是否有新提交；若检测到新提交且当前无进行中的构建，会自动按精确 Commit SHA 触发 `build-firmware.yml`（默认 `target=all`、`wifi_driver=both`），并通过 Actions Cache 去重与 Release 校验避免重复或失败死循环。如需修改自动编译目标，可在 GitHub 仓库 `Settings -> Secrets and variables -> Actions -> Variables` 中设置 `AUTO_BUILD_TARGET` 与 `AUTO_BUILD_WIFI_DRIVER`。
 
 ```bash
 # 1. 默认：编译维护者自持主力机型 F7005MV3 并更新在线 APK 软件源
