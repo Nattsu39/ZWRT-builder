@@ -103,6 +103,8 @@ jobs:
       kernel_hash: ${{ steps.meta.outputs.kernel_hash }}
       feeds_hash: ${{ steps.meta.outputs.feeds_hash }}
       feeds_pinned: ${{ steps.meta.outputs.feeds_pinned }}
+      external_pkgs_lock: ${{ steps.ext-pkgs.outputs.external_pkgs_lock }}
+      external_pkgs_hash: ${{ steps.ext-pkgs.outputs.external_pkgs_hash }}
       toolchain_key: ${{ steps.meta.outputs.toolchain_key }}
       toolchain_exists: ${{ steps.tc-check.outputs.exists }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
@@ -142,6 +144,10 @@ jobs:
       - name: Compute shared cache keys
         id: meta
         run: bash scripts/compute-keys.sh "$ZWRT_DIR" configs/zte_f7005mv3.config
+
+      - name: Resolve external package repositories
+        id: ext-pkgs
+        run: bash scripts/sync-external-packages.sh resolve configs/external-packages.conf
 
       - name: Check prebuilt toolchain cache availability
         id: tc-check
@@ -348,6 +354,15 @@ jobs:
           git -C "$ZWRT_DIR" fetch --depth=1 origin "$ZWRT_SHA"
           git -C "$ZWRT_DIR" checkout FETCH_HEAD
 
+      - name: Sync external OpenWrt packages
+        env:
+          EXTERNAL_PKGS_LOCK: ${{ needs.plan.outputs.external_pkgs_lock }}
+        run: |
+          bash scripts/sync-external-packages.sh install \
+            "$ZWRT_DIR" \
+            configs/external-packages.conf \
+            "$EXTERNAL_PKGS_LOCK"
+
       - name: Generate effective .config for ${{ matrix.id }}
         id: cfg
         run: |
@@ -403,7 +418,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /workdir/zwrt/dl
-          key: dl-${{ matrix.cache_scope }}-${{ steps.cfg.outputs.config_hash }}-${{ needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.kernel_hash }}
+          key: dl-${{ matrix.cache_scope }}-${{ steps.cfg.outputs.config_hash }}-${{ needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.external_pkgs_hash }}-${{ needs.plan.outputs.kernel_hash }}
           restore-keys: |
             dl-${{ matrix.cache_scope }}-
             dl-pon-nowifi-
@@ -551,7 +566,7 @@ jobs:
           path: |
             /workdir/zwrt/dl
             !/workdir/zwrt/dl/go-mod-cache
-          key: dl-${{ matrix.cache_scope }}-${{ steps.cfg.outputs.config_hash }}-${{ needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.kernel_hash }}
+          key: dl-${{ matrix.cache_scope }}-${{ steps.cfg.outputs.config_hash }}-${{ needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.external_pkgs_hash }}-${{ needs.plan.outputs.kernel_hash }}
 
       - name: Compile firmware
         run: |
@@ -710,6 +725,7 @@ jobs:
             echo "- **Docker Build Env**: \`${USE_DOCKER:-false}\` (\`${BUILD_IMAGE}\`)"
             echo "- **No-Cache Clean Build**: \`${{ needs.plan.outputs.no_cache }}\`"
             echo "- **Feeds Pinned**: \`${{ needs.plan.outputs.feeds_pinned }}\` (Cache Hit: \`${{ steps.feeds-cache.outputs.cache-hit || 'false' }}\`)"
+            echo "- **External Packages Hash**: \`${{ needs.plan.outputs.external_pkgs_hash }}\`"
             echo "- **Go Cache Restored**: \`${{ steps.go-cache-restore.outputs.cache-matched-key != '' }}\`"
             echo "- **Staged Online APK Repo**: \`${{ matrix.apk_repo }}\`"
             echo "- **Pre-configured System APK Feed**: \`${PAGES_URL}/\` (\`/etc/apk/repositories.d/zwrt-builder.list\`)"

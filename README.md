@@ -58,7 +58,7 @@
 4. **多级增量缓存**
    - `feeds/`、`dl/`（排除 `dl/go-mod-cache`）、`ccache`（4 GiB + `zstd` + 跨 Scope 回退复用）、OpenWrt Go 缓存（`tmp/go-build` + `dl/go-mod-cache`）。
 5. **精简固件 + GitHub Pages 门户与预置在线 APK 软件源**
-   - `configs/optional-packages.config` 中的扩展包以 `=m` 编译（不预装进固件）并部署至 **https://nattsu39.github.io/ZWRT-builder/**。
+   - `configs/optional-packages.config` 中的扩展包（含 `configs/external-packages.conf` 引入的第三方仓库如 [`Nattsu39/luci-app-aegis`](https://github.com/Nattsu39/luci-app-aegis)）以 `=m` 编译（不预装进固件）并部署至 **https://nattsu39.github.io/ZWRT-builder/**。
    - 同时在固件编译阶段通过 `scripts/gen-apk-repo-list.py` 自动将本项目软件源写入固件 `/etc/apk/repositories.d/zwrt-builder.list`（连同签名公钥 `/etc/apk/keys/public-key.pem`）。
    - Pages 首页同时集成：
      - **版本状态卡片**：展示当前编译的 `fxfall/ZWRT` Commit SHA、远程 `fxfall/ZWRT@master` 最新 Commit SHA（实时检测是否落后）以及当前 `ZWRT-builder` 工作流 Commit SHA；
@@ -85,21 +85,23 @@
 │   ├── zte_f7005mv3.config      # 维护者主力机型 F7005MV3 独立种子配置
 │   ├── wifi-mt76.config         # MT7916 开源 mt76 驱动配置片段
 │   ├── wifi-mtwifi.config       # MT7916 闭源 mtwifi 驱动配置片段
+│   ├── external-packages.conf   # 外部第三方 OpenWrt 包仓库清单（注入 package/custom/，保持上游 feeds 锁定缓存）
 │   └── optional-packages.config # 在线 APK 源可选包清单（全部 =m）
 └── scripts/
-    ├── plan-matrix.py       # 解析 target/wifi_driver 并生成隔离编译矩阵
-    ├── gen-config.sh        # 按单机/多机/无线驱动动态拼装有效 .config
-    ├── collect-artifacts.sh # 调用 pack-firmware.py 打包单设备 .zip 并输出汇总校验
-    ├── pack-firmware.py     # 将单设备（或单无线驱动）的 bin/itb/buildinfo 二次打包为单个 .zip
-    ├── free-disk.sh         # 清理 Runner 冗余 SDK 释放 ~35 GB 磁盘
-    ├── prepare-build-env.sh # 释放磁盘并拉取 GHCR Docker 编译镜像（失败自动回退 setup-host.sh）
-    ├── run-in-env.sh        # 以宿主机 UID:GID 在 Docker 容器（或回退宿主机）内执行编译命令
-    ├── setup-host.sh        # 宿主机 apt 依赖安装（Docker 不可用时的兜底方案）
-    ├── compute-keys.sh      # 计算确定性缓存 Key
-    ├── toolchain-cache.sh   # 工具链打包、解压与 stamp 时间戳同步
-    ├── stage-apk-repo.sh    # 汇总 .apk 与 packages.adb 并调用 Pages 站点生成器
-    ├── gen-apk-repo-list.py # 编译时按有效配置生成并注入 /etc/apk/repositories.d/zwrt-builder.list
-    └── build-pages-site.py  # 生成 Pages 首页（最新固件、编译/远程 SHA、可搜索包目录树与子目录页）
+    ├── plan-matrix.py            # 解析 target/wifi_driver 并生成隔离编译矩阵
+    ├── gen-config.sh             # 按单机/多机/无线驱动动态拼装有效 .config
+    ├── sync-external-packages.sh # 解析并锁定外部包仓库 SHA、提取有效 OpenWrt 包至 package/custom/
+    ├── collect-artifacts.sh      # 调用 pack-firmware.py 打包单设备 .zip 并输出汇总校验
+    ├── pack-firmware.py          # 将单设备（或单无线驱动）的 bin/itb/buildinfo 二次打包为单个 .zip
+    ├── free-disk.sh              # 清理 Runner 冗余 SDK 释放 ~35 GB 磁盘
+    ├── prepare-build-env.sh      # 释放磁盘并拉取 GHCR Docker 编译镜像（失败自动回退 setup-host.sh）
+    ├── run-in-env.sh             # 以宿主机 UID:GID 在 Docker 容器（或回退宿主机）内执行编译命令
+    ├── setup-host.sh             # 宿主机 apt 依赖安装（Docker 不可用时的兜底方案）
+    ├── compute-keys.sh           # 计算确定性缓存 Key
+    ├── toolchain-cache.sh        # 工具链打包、解压与 stamp 时间戳同步
+    ├── stage-apk-repo.sh         # 汇总 .apk 与 packages.adb 并调用 Pages 站点生成器
+    ├── gen-apk-repo-list.py      # 编译时按有效配置生成并注入 /etc/apk/repositories.d/zwrt-builder.list
+    └── build-pages-site.py       # 生成 Pages 首页（最新固件、编译/远程 SHA、可搜索包目录树与子目录页）
 ```
 
 ---
@@ -111,8 +113,9 @@
 ```sh
 apk update
 
-# 示例：按需安装 ZTE IPTV 或 Prism 插件
-apk add luci-app-zte-iptv luci-i18n-zte-iptv-zh-cn
+# 示例：按需安装 Aegis 硬件辅助 DNS 去广告或 Prism 插件
+apk add luci-app-aegis
+apk add luci-app-prism
 ```
 
 如需手动重置或覆盖软件源列表，可执行：
