@@ -9,7 +9,7 @@ on:
       target:
         description: "Override target for this check (empty = repo var AUTO_BUILD_TARGET or 'all')"
         type: string
-        default: "wll"
+        default: "all"
       wifi_driver:
         description: "Override wifi_driver for this check (empty = repo var AUTO_BUILD_WIFI_DRIVER or 'both')"
         type: string
@@ -90,7 +90,12 @@ jobs:
           active_statuses = {"queued", "in_progress", "waiting", "pending", "requested"}
           runs = [r for r in data.get("workflow_runs", []) if r.get("status") in active_statuses]
           for r in runs:
-              print(f"[ACTIVE] run_id={r.get(\"id\")} status={r.get(\"status\")} event={r.get(\"event\")} url={r.get(\"html_url\")}", file=sys.stderr)
+              print(
+                  "[ACTIVE] run_id={} status={} event={} url={}".format(
+                      r.get("id"), r.get("status"), r.get("event"), r.get("html_url")
+                  ),
+                  file=sys.stderr,
+              )
           print(len(runs))
           ')"
 
