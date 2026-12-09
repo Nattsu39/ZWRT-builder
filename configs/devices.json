@@ -12,6 +12,16 @@
       "note": "维护者唯一自持并实测的主力机型（ZX279133，16M kernel + 233M UBI）"
     },
     {
+      "slug": "zte_f7005tv3",
+      "name": "ZTE ZXHN F7005TV3 (中国电信无 Wi-Fi)",
+      "category": "pon-nowifi",
+      "group": "pon-nowifi",
+      "wifi": false,
+      "has_sysupgrade": true,
+      "tested_by_maintainer": false,
+      "note": "维护者无此真机，未实测（SecBoot 16M kernel + 216M UBI，保留 4M parameter tags）"
+    },
+    {
       "slug": "star_sg350h",
       "name": "STAR SG350H (兼容 SG351 / SG350 v1.1)",
       "category": "pon-nowifi",
@@ -130,6 +140,17 @@
       "has_sysupgrade": true,
       "tested_by_maintainer": false,
       "note": "维护者无此真机，未实测（MT7916 Wi-Fi 6，支持 mt76/mtwifi，暂不含 FTTR mini-OLT）"
+    },
+    {
+      "slug": "zte_g7715v5",
+      "name": "ZTE ZXHN G7715V5 (中国移动 FTTR Wi-Fi 7, 仅 initramfs)",
+      "category": "pon-wifi",
+      "group": "pon-wifi-ath12k",
+      "wifi": false,
+      "wifi_builtin": "ath12k",
+      "has_sysupgrade": false,
+      "tested_by_maintainer": false,
+      "note": "维护者无此真机且上游首阶段仅产出 initramfs.itb（QCN9224 Wi-Fi 7，内置开源 ath12k 驱动，全闪存只读保护）"
     }
   ]
 }

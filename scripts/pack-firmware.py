@@ -2,7 +2,7 @@
 """Repackage OpenWrt build outputs into one self-contained .zip per device (+ Wi-Fi driver variant).
 
 Each archive contains:
-  - *-squashfs-sysupgrade.bin (if generated; e.g. omitted for zte_g7615)
+  - *-squashfs-sysupgrade.bin (if generated; e.g. omitted for zte_g7615 / zte_g7715v5)
   - *-initramfs.itb           (if generated)
   - sha256sums.txt            (SHA256 checksums for the firmware images inside the zip)
   - README.txt                (device metadata, maintainer disclaimer, flashing hints)
@@ -53,11 +53,15 @@ def build_readme(
     tested = dev.get("tested_by_maintainer", False)
     note = dev.get("note", "")
 
-    wifi_desc = {
-        "mt76": "开源主线 mac80211 / mt76 驱动 (kmod-mt7915e + kmod-mt7916-firmware + wpad-openssl + zte-mtwifi-support)",
-        "mtwifi": "MTK 闭源 mt_wifi 7.6.7.3 驱动 (kmod-zte-mt7916-mtwifi + zte-mtwifi-support + luci-app-zte-mtwifi)",
-        "none": "无无线驱动",
-    }.get(wifi_mode, wifi_mode)
+    wifi_builtin = dev.get("wifi_builtin")
+    if wifi_mode == "none" and wifi_builtin == "ath12k":
+        wifi_desc = "高通 QCN9224 Wi-Fi 7 开源 ath12k 驱动 (kmod-ath12k + ath12k-firmware-qcn9274 + wpad-openssl，上游板型内置)"
+    else:
+        wifi_desc = {
+            "mt76": "开源主线 mac80211 / mt76 驱动 (kmod-mt7915e + kmod-mt7916-firmware + wpad-openssl + zte-mtwifi-support)",
+            "mtwifi": "MTK 闭源 mt_wifi 7.6.7.3 驱动 (kmod-zte-mt7916-mtwifi + zte-mtwifi-support + luci-app-zte-mtwifi)",
+            "none": "无无线驱动",
+        }.get(wifi_mode, wifi_mode)
 
     tested_line = (
         "已实测（维护者自持主力机型）"

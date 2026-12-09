@@ -4,10 +4,11 @@
 Supports:
   - Single device slug (e.g. zte_f7005mv3, zte_g7615av5, zte_zxslc-sr1010, ...)
   - Hardware-isolated batch groups: pon-nowifi, pon-wifi, routers
-  - Full build across all 13 ZWRT devices: all
+  - Full build across all ZWRT devices: all
 
-Wi-Fi devices support open-source `mt76`, proprietary `mtwifi`, `both`, or `none`.
-Non-Wi-Fi devices always force `wifi=none`.
+MT7916 Wi-Fi 6 devices support open-source `mt76`, proprietary `mtwifi`, `both`, or `none`.
+Built-in Wi-Fi 7 devices (e.g. `zte_g7715v5` with `ath12k`) and non-Wi-Fi devices always use `wifi=none`
+(so neither MT7916 driver fragment is appended).
 """
 
 import argparse
@@ -43,6 +44,7 @@ def main() -> int:
 
     pon_nowifi = [d["slug"] for d in devices if d["group"] == "pon-nowifi"]
     pon_wifi = [d["slug"] for d in devices if d["group"] == "pon-wifi"]
+    pon_wifi_ath12k = [d["slug"] for d in devices if d["group"] == "pon-wifi-ath12k"]
     router_dualslot = [d["slug"] for d in devices if d["group"] == "router-dualslot"]
     router_ubi = [d["slug"] for d in devices if d["group"] == "router-ubi"]
 
@@ -73,7 +75,7 @@ def main() -> int:
     if target == "all":
         add_job(
             job_id="pon-nowifi",
-            label="PON ONUs without Wi-Fi (6 boards, incl. F7005MV3)",
+            label=f"PON ONUs without Wi-Fi ({len(pon_nowifi)} boards, incl. F7005MV3)",
             mode="multi",
             profiles=pon_nowifi,
             wifi="none",
@@ -94,17 +96,29 @@ def main() -> int:
             tag = "mt76 开源" if wm == "mt76" else ("mtwifi 闭源" if wm == "mtwifi" else "no-wifi")
             add_job(
                 job_id=f"pon-wifi-{wm}",
-                label=f"PON ONUs with Wi-Fi - {tag} (5 boards) [untested]",
+                label=f"PON ONUs with Wi-Fi 6 - {tag} ({len(pon_wifi)} boards) [untested]",
                 mode="multi",
                 profiles=pon_wifi,
                 wifi=wm,
                 cache_scope=f"pon-wifi-{wm}",
                 apk_repo=False,
             )
+        for wslug in pon_wifi_ath12k:
+            dev = by_slug[wslug]
+            builtin = dev.get("wifi_builtin", "ath12k")
+            add_job(
+                job_id=wslug,
+                label=f"{dev['name']} ({builtin} 内置) [untested]",
+                mode="single",
+                profiles=[wslug],
+                wifi="none",
+                cache_scope=wslug,
+                apk_repo=False,
+            )
     elif target == "pon-nowifi":
         add_job(
             job_id="pon-nowifi",
-            label="PON ONUs without Wi-Fi (6 boards, incl. F7005MV3)",
+            label=f"PON ONUs without Wi-Fi ({len(pon_nowifi)} boards, incl. F7005MV3)",
             mode="multi",
             profiles=pon_nowifi,
             wifi="none",
@@ -132,12 +146,24 @@ def main() -> int:
             tag = "mt76 开源" if wm == "mt76" else ("mtwifi 闭源" if wm == "mtwifi" else "no-wifi")
             add_job(
                 job_id=f"pon-wifi-{wm}",
-                label=f"PON ONUs with Wi-Fi - {tag} (5 boards) [untested]",
+                label=f"PON ONUs with Wi-Fi 6 - {tag} ({len(pon_wifi)} boards) [untested]",
                 mode="multi",
                 profiles=pon_wifi,
                 wifi=wm,
                 cache_scope=f"pon-wifi-{wm}",
                 apk_repo=can_apk,
+            )
+        for wslug in pon_wifi_ath12k:
+            dev = by_slug[wslug]
+            builtin = dev.get("wifi_builtin", "ath12k")
+            add_job(
+                job_id=wslug,
+                label=f"{dev['name']} ({builtin} 内置) [untested]",
+                mode="single",
+                profiles=[wslug],
+                wifi="none",
+                cache_scope=wslug,
+                apk_repo=False,
             )
     elif target in by_slug:
         dev = by_slug[target]
@@ -160,9 +186,11 @@ def main() -> int:
                 )
         else:
             tested_tag = "" if dev["tested_by_maintainer"] else " [untested]"
+            builtin = dev.get("wifi_builtin")
+            builtin_tag = f" ({builtin} 内置)" if builtin else ""
             add_job(
                 job_id=target,
-                label=f"{dev['name']}{tested_tag}",
+                label=f"{dev['name']}{builtin_tag}{tested_tag}",
                 mode="single",
                 profiles=[target],
                 wifi="none",

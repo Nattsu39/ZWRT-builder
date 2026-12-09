@@ -4,7 +4,7 @@
 Outputs inside <site_dir>:
   - index.html             Interactive dashboard:
                              1. Build & remote commit SHA comparison (fxfall/ZWRT + ZWRT-builder)
-                             2. Latest firmware downloads across all 13 ZWRT devices (incl. mt76/mtwifi)
+                             2. Latest firmware downloads across all ZWRT devices (incl. mt76/mtwifi/ath12k)
                              3. Online APK repository quick-setup instructions & feed list
                              4. Searchable collapsible package directory tree with direct single-file downloads
   - releases.json          Structured latest-firmware-per-device & recent releases metadata
@@ -181,10 +181,11 @@ def collect_latest_firmware(
                     }
                 break
 
-    # Build ordered inventory rows for all 13 devices (+ mt76 & mtwifi rows for Wi-Fi boards)
+    # Build ordered inventory rows for all devices (+ mt76 & mtwifi rows for MT7916 Wi-Fi boards)
     inventory: list[dict[str, Any]] = []
     for dev in devices:
         variants = ["mt76", "mtwifi"] if dev["wifi"] else ["none"]
+        wifi_builtin = dev.get("wifi_builtin") or ""
         for v in variants:
             rec = latest_map.get((dev["slug"], v))
             # If a Wi-Fi device was built with wifi=none, surface it only if neither mt76 nor mtwifi exists
@@ -193,8 +194,8 @@ def collect_latest_firmware(
                     "slug": dev["slug"],
                     "name": dev["name"],
                     "category": dev["category"],
-                    "wifi_capable": dev["wifi"],
-                    "wifi_variant": v,
+                    "wifi_capable": bool(dev["wifi"] or wifi_builtin),
+                    "wifi_variant": wifi_builtin if (v == "none" and wifi_builtin) else v,
                     "has_sysupgrade": dev["has_sysupgrade"],
                     "tested_by_maintainer": dev["tested_by_maintainer"],
                     "note": dev["note"],
@@ -386,6 +387,8 @@ def render_index_html(meta: dict[str, Any], feeds: list[dict[str, Any]], base_ur
     run_url = meta.get("run_url") or f"https://github.com/{builder_repo}/actions"
     run_id = meta.get("run_id") or "-"
 
+    device_count = meta.get("device_count", 15)
+    untested_count = meta.get("untested_device_count", max(device_count - 1, 0))
     initial_meta_json = json.dumps(meta, ensure_ascii=False).replace("</", "<\\/")
 
     return f"""<!DOCTYPE html>
@@ -494,7 +497,7 @@ def render_index_html(meta: dict[str, Any], feeds: list[dict[str, Any]], base_ur
 
   <div class="notice">
     <strong>维护者实机持有声明：</strong>维护者本人<strong>仅持有并实机测试过 <code>ZTE ZXHN F7005MV3</code> (<code>zte_f7005mv3</code>)</strong> 一款设备。
-    本仓库同时提供其余 12 款 ZWRT 机型（含 SR1010 路由、其他无 Wi-Fi 光猫及 5 款 MT7916 Wi-Fi 6 光猫的开源 <code>mt76</code> / 闭源 <code>mtwifi</code> 驱动固件），均为基于上游配置的自动云编译构建，<strong>维护者无对应真机且未经实机验证</strong>。刷机前请务必备份原厂闪存/校准分区并确认 TTL 救砖方案。
+    本仓库同时提供其余 {untested_count} 款 ZWRT 机型（含 SR1010 路由、其他无 Wi-Fi 光猫、5 款 MT7916 Wi-Fi 6 光猫的开源 <code>mt76</code> / 闭源 <code>mtwifi</code> 驱动固件，以及 G7715V5 Wi-Fi 7 光猫的内置 <code>ath12k</code> 驱动固件），均为基于上游配置的自动云编译构建，<strong>维护者无对应真机且未经实机验证</strong>。刷机前请务必备份原厂闪存/校准分区并确认 TTL 救砖方案。
   </div>
 
   <!-- 1. Build & Remote Commit SHA Cards -->
@@ -531,7 +534,7 @@ def render_index_html(meta: dict[str, Any], feeds: list[dict[str, Any]], base_ur
 
   <!-- 2. Latest Firmware Matrix -->
   <h2>
-    <span>最新固件下载（全系 13 款 ZWRT 设备）</span>
+    <span>最新固件下载（全系 {device_count} 款 ZWRT 设备）</span>
     <span class="muted" id="fw-summary-count">加载中...</span>
   </h2>
 
@@ -540,8 +543,9 @@ def render_index_html(meta: dict[str, Any], feeds: list[dict[str, Any]], base_ur
     <button class="btn" data-fw-filter="tested" type="button">仅自持实测 (F7005MV3)</button>
     <button class="btn" data-fw-filter="pon-nowifi" type="button">无 Wi-Fi 光猫</button>
     <button class="btn" data-fw-filter="routers" type="button">DSA 路由器</button>
-    <button class="btn" data-fw-filter="mt76" type="button">Wi-Fi 开源 mt76</button>
-    <button class="btn" data-fw-filter="mtwifi" type="button">Wi-Fi 闭源 mtwifi</button>
+    <button class="btn" data-fw-filter="mt76" type="button">Wi-Fi 6 开源 mt76</button>
+    <button class="btn" data-fw-filter="mtwifi" type="button">Wi-Fi 6 闭源 mtwifi</button>
+    <button class="btn" data-fw-filter="ath12k" type="button">Wi-Fi 7 开源 ath12k</button>
     <input id="fw-search" type="search" placeholder="搜索机型名称或 profile..." autocomplete="off">
   </div>
 
@@ -731,6 +735,7 @@ wget -qO /etc/apk/repositories.d/zwrt-builder.list {esc(base_url)}/zwrt-builder.
         if (FW_FILTER === 'routers' && row.category !== 'routers') return false;
         if (FW_FILTER === 'mt76' && row.wifi_variant !== 'mt76') return false;
         if (FW_FILTER === 'mtwifi' && row.wifi_variant !== 'mtwifi') return false;
+        if (FW_FILTER === 'ath12k' && row.wifi_variant !== 'ath12k') return false;
         if (q) {{
           const hay = `${{row.name}} ${{row.slug}} ${{row.wifi_variant}} ${{row.note}}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -758,6 +763,8 @@ wget -qO /etc/apk/repositories.d/zwrt-builder.list {esc(base_url)}/zwrt-builder.
           badges.push('<span class="badge b-mt76">开源 mt76</span>');
         }} else if (row.wifi_variant === 'mtwifi') {{
           badges.push('<span class="badge b-mtwifi">闭源 mtwifi</span>');
+        }} else if (row.wifi_variant === 'ath12k') {{
+          badges.push('<span class="badge b-mt76">开源 ath12k (Wi-Fi 7)</span>');
         }} else {{
           badges.push('<span class="badge b-tag">无 Wi-Fi</span>');
         }}
@@ -1023,6 +1030,8 @@ def main() -> int:
         "run_id": args.run_id,
         "run_url": args.run_url,
         "kernel_version": args.kernel_ver,
+        "device_count": len(devices),
+        "untested_device_count": sum(1 for d in devices if not d.get("tested_by_maintainer")),
         "built_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "built_at_display": now.strftime("%Y-%m-%d %H:%M UTC"),
     }
