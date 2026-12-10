@@ -54,11 +54,6 @@ on:
         description: "Clean build: skip restoring & overwriting all caches (toolchain, feeds, dl, ccache, go)"
         type: boolean
         default: false
-  push:
-    branches:
-      - main
-    paths:
-      - "configs/**"
 
 permissions:
   contents: write
