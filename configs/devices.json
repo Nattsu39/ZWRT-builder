@@ -21,9 +21,12 @@
       "has_sysupgrade": true,
       "tested_by_maintainer": false,
       "kernel_config": "configs/zte_f7005mv3-perf.kconfig",
+      "kernel_patches": [
+        "patches/258-crypto-zx279133-ipsec-ktls-opt.patch"
+      ],
       "allow_apk_repo": false,
       "include_in_all": false,
-      "note": "测试专用：基于 F7005MV3，关闭 KPTI / SW_TTBR0_PAN / Spectre-BHB / NUMA，NR_CPUS=2，PREEMPT_NONE（vermagic 与标准内核不同）"
+      "note": "测试专用：基于 F7005MV3，关闭 KPTI / SW_TTBR0_PAN / Spectre-BHB / NUMA，NR_CPUS=2，并集成 zx279133-ipsec kTLS DMA 缓冲池与热路径优化"
     },
     {
       "slug": "zte_f7005tv3",

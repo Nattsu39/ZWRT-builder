@@ -350,6 +350,28 @@ jobs:
           git -C "$ZWRT_DIR" fetch --depth=1 origin "$ZWRT_SHA"
           git -C "$ZWRT_DIR" checkout FETCH_HEAD
 
+      - name: Install custom kernel patches (if configured)
+        if: matrix.kernel_patches != ''
+        env:
+          KERNEL_PATCHES: ${{ matrix.kernel_patches }}
+        run: |
+          KPATCHVER="$(sed -n 's/^KERNEL_PATCHVER[[:space:]]*:=[[:space:]]*//p' "$ZWRT_DIR/target/linux/zte/Makefile" | head -n1 | tr -d '[:space:]')"
+          KPATCHVER="${KPATCHVER:-7.3}"
+          PATCH_DST="$ZWRT_DIR/target/linux/zte/patches-${KPATCHVER}"
+          if [ ! -d "$PATCH_DST" ]; then
+            echo "ERROR: Target kernel patch directory not found: $PATCH_DST" >&2
+            exit 1
+          fi
+          IFS=',' read -r -a PATCH_LIST <<< "$KERNEL_PATCHES"
+          for p in "${PATCH_LIST[@]}"; do
+            [ -n "$p" ] || continue
+            if [ ! -f "$p" ]; then
+              echo "ERROR: Missing custom kernel patch: $p" >&2
+              exit 1
+            fi
+            cp -v "$p" "$PATCH_DST/$(basename "$p")"
+          done
+
       - name: Sync external OpenWrt packages
         env:
           EXTERNAL_PKGS_LOCK: ${{ needs.plan.outputs.external_pkgs_lock }}
@@ -363,6 +385,7 @@ jobs:
         id: cfg
         env:
           KERNEL_CFG: ${{ matrix.kernel_config }}
+          KERNEL_PATCHES: ${{ matrix.kernel_patches }}
         run: |
           CFG_FILE="/tmp/${{ matrix.id }}.effective.config"
           bash scripts/gen-config.sh \
@@ -373,15 +396,26 @@ jobs:
             --apk-repo "${{ matrix.apk_repo }}" \
             --build-ib "${{ matrix.build_ib }}" \
             --out "$CFG_FILE"
+          HASH_INPUTS=("$CFG_FILE")
           if [ -n "$KERNEL_CFG" ]; then
             if [ ! -f "$KERNEL_CFG" ]; then
               echo "ERROR: Missing kernel_config file: ${KERNEL_CFG}" >&2
               exit 1
             fi
-            CFG_HASH="$(cat "$CFG_FILE" "$KERNEL_CFG" | sha256sum | cut -c1-16)"
-          else
-            CFG_HASH="$(sha256sum "$CFG_FILE" | cut -c1-16)"
+            HASH_INPUTS+=("$KERNEL_CFG")
           fi
+          if [ -n "$KERNEL_PATCHES" ]; then
+            IFS=',' read -r -a PATCH_LIST <<< "$KERNEL_PATCHES"
+            for p in "${PATCH_LIST[@]}"; do
+              [ -n "$p" ] || continue
+              if [ ! -f "$p" ]; then
+                echo "ERROR: Missing kernel patch file: ${p}" >&2
+                exit 1
+              fi
+              HASH_INPUTS+=("$p")
+            done
+          fi
+          CFG_HASH="$(cat "${HASH_INPUTS[@]}" | sha256sum | cut -c1-16)"
           echo "config_file=${CFG_FILE}" >> "$GITHUB_OUTPUT"
           echo "config_hash=${CFG_HASH}" >> "$GITHUB_OUTPUT"
 
@@ -621,6 +655,23 @@ jobs:
             exit 1
           fi
 
+      - name: Verify custom kernel patches applied & built
+        if: matrix.kernel_patches != ''
+        run: |
+          IPSEC_C="$(find "$ZWRT_DIR/build_dir" -maxdepth 6 -path '*/linux-zte_zx279133/linux-*/drivers/crypto/zte/zx279133-ipsec.c' | head -n1)"
+          IPSEC_O="$(find "$ZWRT_DIR/build_dir" -maxdepth 6 -path '*/linux-zte_zx279133/linux-*/drivers/crypto/zte/zx279133-ipsec.o' | head -n1)"
+          if [ -z "$IPSEC_C" ] || [ ! -f "$IPSEC_C" ]; then
+            echo "ERROR: Could not locate patched zx279133-ipsec.c" >&2
+            exit 1
+          fi
+          grep -q 'zx_bpool_init' "$IPSEC_C"
+          grep -q 'gcm_half_dst_zc' "$IPSEC_C"
+          if [ -z "$IPSEC_O" ] || [ ! -f "$IPSEC_O" ]; then
+            echo "ERROR: Compiled zx279133-ipsec.o missing" >&2
+            exit 1
+          fi
+          echo "[OK] Verified zx279133-ipsec optimization patch applied and compiled ($IPSEC_O)."
+
       - name: Print ccache stats & prepare for saving
         id: ccache-prep
         if: always() && needs.plan.outputs.no_cache != 'true'
@@ -760,6 +811,9 @@ jobs:
             echo "- **Profiles**: \`${{ matrix.profiles }}\`"
             if [ -n "${{ matrix.kernel_config }}" ]; then
               echo "- **Kernel Config**: \`${{ matrix.kernel_config }}\`"
+            fi
+            if [ -n "${{ matrix.kernel_patches }}" ]; then
+              echo "- **Kernel Patches**: \`${{ matrix.kernel_patches }}\`"
             fi
             echo "- **Wi-Fi Driver**: \`${{ matrix.wifi }}\`"
             echo "- **Upstream ZWRT**: \`${{ needs.plan.outputs.zwrt_short_sha }}\` (Linux \`${{ needs.plan.outputs.kernel_version }}\`)"

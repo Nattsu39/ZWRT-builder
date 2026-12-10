@@ -59,6 +59,7 @@ def main() -> int:
         cache_scope: str,
         apk_repo: bool = False,
         kernel_config: str = "",
+        kernel_patches: list[str] | None = None,
     ) -> None:
         openwrt_profiles = [by_slug[s].get("openwrt_profile") or s for s in profiles]
         jobs.append(
@@ -69,6 +70,7 @@ def main() -> int:
                 "profiles": ",".join(profiles),
                 "openwrt_profiles": ",".join(openwrt_profiles),
                 "kernel_config": kernel_config,
+                "kernel_patches": ",".join(kernel_patches or []),
                 "wifi": wifi,
                 "cache_scope": cache_scope,
                 "apk_repo": apk_repo,
@@ -172,6 +174,7 @@ def main() -> int:
         dev = by_slug[target]
         allow_apk = want_apk and bool(dev.get("allow_apk_repo", True))
         kernel_config = dev.get("kernel_config", "")
+        kernel_patches = list(dev.get("kernel_patches", []) or [])
         if dev["wifi"]:
             apk_assigned = False
             for wm in wifi_modes:
@@ -189,6 +192,7 @@ def main() -> int:
                     cache_scope=jid,
                     apk_repo=can_apk,
                     kernel_config=kernel_config,
+                    kernel_patches=kernel_patches,
                 )
         else:
             tested_tag = "" if dev["tested_by_maintainer"] else " [untested]"
@@ -203,6 +207,7 @@ def main() -> int:
                 cache_scope=target,
                 apk_repo=allow_apk,
                 kernel_config=kernel_config,
+                kernel_patches=kernel_patches,
             )
     else:
         valid = ["all", "pon-nowifi", "pon-wifi", "routers"] + sorted(by_slug.keys())
@@ -218,6 +223,8 @@ def main() -> int:
     print(f"Jobs ({len(jobs)}):")
     for j in jobs:
         extra = f" | kcfg={j['kernel_config']}" if j["kernel_config"] else ""
+        if j["kernel_patches"]:
+            extra += f" | kpatches={j['kernel_patches']}"
         if j["openwrt_profiles"] != j["profiles"]:
             extra += f" | openwrt={j['openwrt_profiles']}"
         print(f"  - {j['id']:24s} | mode={j['mode']:6s} | wifi={j['wifi']:6s} | apk_repo={str(j['apk_repo']):5s} | profiles={j['profiles']}{extra}")
