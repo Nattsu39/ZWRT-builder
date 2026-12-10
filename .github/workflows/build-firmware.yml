@@ -9,6 +9,7 @@ on:
         default: "zte_f7005mv3"
         options:
           - zte_f7005mv3
+          - zte_f7005mv3-perf
           - all
           - pon-nowifi
           - pon-wifi
@@ -360,17 +361,29 @@ jobs:
 
       - name: Generate effective .config for ${{ matrix.id }}
         id: cfg
+        env:
+          KERNEL_CFG: ${{ matrix.kernel_config }}
         run: |
           CFG_FILE="/tmp/${{ matrix.id }}.effective.config"
           bash scripts/gen-config.sh \
             --mode "${{ matrix.mode }}" \
             --profiles "${{ matrix.profiles }}" \
+            --openwrt-profiles "${{ matrix.openwrt_profiles || matrix.profiles }}" \
             --wifi "${{ matrix.wifi }}" \
             --apk-repo "${{ matrix.apk_repo }}" \
             --build-ib "${{ matrix.build_ib }}" \
             --out "$CFG_FILE"
+          if [ -n "$KERNEL_CFG" ]; then
+            if [ ! -f "$KERNEL_CFG" ]; then
+              echo "ERROR: Missing kernel_config file: ${KERNEL_CFG}" >&2
+              exit 1
+            fi
+            CFG_HASH="$(cat "$CFG_FILE" "$KERNEL_CFG" | sha256sum | cut -c1-16)"
+          else
+            CFG_HASH="$(sha256sum "$CFG_FILE" | cut -c1-16)"
+          fi
           echo "config_file=${CFG_FILE}" >> "$GITHUB_OUTPUT"
-          echo "config_hash=$(sha256sum "$CFG_FILE" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          echo "config_hash=${CFG_HASH}" >> "$GITHUB_OUTPUT"
 
       - name: Restore feeds/ cache
         if: needs.plan.outputs.no_cache != 'true'
@@ -487,9 +500,11 @@ jobs:
       - name: Configure .config, pre-installed APK feed & touch toolchain stamps
         env:
           CFG_FILE: ${{ steps.cfg.outputs.config_file }}
+          KERNEL_CFG: ${{ matrix.kernel_config }}
           WIFI_MODE: ${{ matrix.wifi }}
           APK_REPO: ${{ matrix.apk_repo }}
         run: |
+          rm -f "$ZWRT_DIR/env/kernel-config"
           if [ "$APK_REPO" != "true" ]; then
             PROBE_PROFILE="zte_f7005mv3"
             PROBE_MODE="single"
@@ -514,6 +529,11 @@ jobs:
           fi
 
           cp "$CFG_FILE" "$ZWRT_DIR/.config"
+          if [ -n "$KERNEL_CFG" ]; then
+            mkdir -p "$ZWRT_DIR/env"
+            cp "$KERNEL_CFG" "$ZWRT_DIR/env/kernel-config"
+            echo "[OK] Installed custom kernel config override: ${KERNEL_CFG} -> ${ZWRT_DIR}/env/kernel-config"
+          fi
           bash scripts/run-in-env.sh "
             make defconfig
             make prereq
@@ -572,6 +592,37 @@ jobs:
             fi
             make -j$(($(nproc) + 1)) || make -j1 V=s
           '
+
+      - name: Verify custom kernel config overrides
+        if: matrix.kernel_config != ''
+        run: |
+          KCFG="$(find "$ZWRT_DIR/build_dir" -maxdepth 4 -path '*/linux-zte_zx279133/linux-*/.config' | head -n1)"
+          if [ -z "$KCFG" ] || [ ! -f "$KCFG" ]; then
+            echo "ERROR: Could not locate compiled Linux .config under $ZWRT_DIR/build_dir" >&2
+            exit 1
+          fi
+          echo "=== Verifying kernel .config ($KCFG) ==="
+          FAILED=0
+          for expected in \
+            "# CONFIG_UNMAP_KERNEL_AT_EL0 is not set" \
+            "# CONFIG_ARM64_SW_TTBR0_PAN is not set" \
+            "# CONFIG_MITIGATE_SPECTRE_BRANCH_HISTORY is not set" \
+            "# CONFIG_NUMA is not set" \
+            "CONFIG_NR_CPUS=2" \
+            "CONFIG_PREEMPT_NONE=y" \
+            "# CONFIG_PREEMPT_LAZY is not set" \
+            "# CONFIG_PREEMPT_RCU is not set"; do
+            if ! grep -Fxq "$expected" "$KCFG"; then
+              echo "[FAIL] Missing expected kernel config: $expected" >&2
+              FAILED=1
+            else
+              echo "[OK] $expected"
+            fi
+          done
+          if [ "$FAILED" -ne 0 ]; then
+            grep -E "UNMAP_KERNEL_AT_EL0|SW_TTBR0_PAN|MITIGATE_SPECTRE_BRANCH_HISTORY|NUMA|NR_CPUS|PREEMPT" "$KCFG" || true
+            exit 1
+          fi
 
       - name: Print ccache stats & prepare for saving
         id: ccache-prep
@@ -710,6 +761,9 @@ jobs:
             echo "### Build Job Summary: \`${{ matrix.id }}\`"
             echo "- **Label**: ${{ matrix.label }}"
             echo "- **Profiles**: \`${{ matrix.profiles }}\`"
+            if [ -n "${{ matrix.kernel_config }}" ]; then
+              echo "- **Kernel Config**: \`${{ matrix.kernel_config }}\`"
+            fi
             echo "- **Wi-Fi Driver**: \`${{ matrix.wifi }}\`"
             echo "- **Upstream ZWRT**: \`${{ needs.plan.outputs.zwrt_short_sha }}\` (Linux \`${{ needs.plan.outputs.kernel_version }}\`)"
             echo "- **Docker Build Env**: \`${USE_DOCKER:-false}\` (\`${BUILD_IMAGE}\`)"

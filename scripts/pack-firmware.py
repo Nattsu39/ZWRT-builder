@@ -72,11 +72,19 @@ def build_readme(
         f"ZWRT Firmware Bundle: {name} ({slug})",
         "=" * 64,
         f"Target Profile : {slug}",
-        f"Wi-Fi Driver   : {wifi_desc}",
-        f"Upstream ZWRT  : https://github.com/fxfall/ZWRT/commit/{zwrt_sha}",
-        f"Linux Kernel   : {kernel_ver}",
-        f"Tested Status  : {tested_line}",
     ]
+    if dev.get("openwrt_profile") and dev["openwrt_profile"] != slug:
+        lines.append(f"Base Profile   : {dev['openwrt_profile']}")
+    if dev.get("kernel_config"):
+        lines.append(f"Kernel Config  : {dev['kernel_config']}")
+    lines.extend(
+        [
+            f"Wi-Fi Driver   : {wifi_desc}",
+            f"Upstream ZWRT  : https://github.com/fxfall/ZWRT/commit/{zwrt_sha}",
+            f"Linux Kernel   : {kernel_ver}",
+            f"Tested Status  : {tested_line}",
+        ]
+    )
     if note:
         lines.append(f"Device Note    : {note}")
 
@@ -141,13 +149,18 @@ def main() -> int:
     zip_checksums: list[str] = []
 
     for slug in profiles:
-        pat = re.compile(rf"-{re.escape(slug)}-(squashfs-sysupgrade\.bin|initramfs\.itb)$")
+        dev_meta = by_slug.get(slug, {"slug": slug, "name": slug})
+        openwrt_slug = dev_meta.get("openwrt_profile") or slug
+        pat = re.compile(rf"-{re.escape(openwrt_slug)}-(squashfs-sysupgrade\.bin|initramfs\.itb)$")
         matched = sorted(
             [p for p in target_dir.iterdir() if p.is_file() and pat.search(p.name)],
             key=lambda p: p.name,
         )
         if not matched:
-            print(f"ERROR: No firmware images found in {target_dir} for profile '{slug}'", file=sys.stderr)
+            print(
+                f"ERROR: No firmware images found in {target_dir} for profile '{slug}' (OpenWrt '{openwrt_slug}')",
+                file=sys.stderr,
+            )
             for item in sorted(target_dir.iterdir()):
                 print(f"  {item.name}", file=sys.stderr)
             return 1
@@ -160,12 +173,12 @@ def main() -> int:
         inner_sums: list[str] = []
         for src in matched:
             inner_name = src.name
+            if openwrt_slug != slug:
+                inner_name = inner_name.replace(f"-{openwrt_slug}-", f"-{slug}-", 1)
             if args.wifi == "mt76":
                 inner_name = inner_name.replace(f"{slug}-", f"{slug}-{args.wifi}-", 1)
             inner_entries.append((src, inner_name))
             inner_sums.append(f"{sha256_file(src)}  {inner_name}")
-
-        dev_meta = by_slug.get(slug, {"slug": slug, "name": slug})
         readme_txt = build_readme(
             dev=dev_meta,
             slug=slug,

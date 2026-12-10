@@ -15,6 +15,7 @@
 | 分类 | Target Profile | 机型名称 | 无线驱动支持 | 维护者实测状态 | 备注 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **无 Wi-Fi 光猫**<br>(`pon-nowifi`) | **`zte_f7005mv3`** | **ZTE ZXHN F7005MV3** | 无 | **已自持实测（默认目标）** | 16M `kernel` + 233M UBI |
+| | `zte_f7005mv3-perf` | ZTE ZXHN F7005MV3+ *(A53 调优测试)* | 无 | 测试变体 | 关闭 KPTI / SW PAN / Spectre-BHB / NUMA，`NR_CPUS=2` |
 | | `zte_f7005tv3` | ZTE ZXHN F7005TV3 *(电信)* | 无 | 无真机 / 未实测 | SecBoot 16M `kernel` + 216M UBI（保留 4M `parameter tags`） |
 | | `star_sg350h` | STAR SG350H *(兼容 SG351 / SG350 v1.1)* | 无 | 无真机 / 未实测 | `zxboot` 32M FIT + 211M UBI |
 | | `cmdc_hx5-9salite` | CMDC HX5-9saLite *(OEM F627 V6.0)* | 无 | 无真机 / 未实测 | `zxboot` 32M FIT (`conf@00180491`) + 211M UBI |
@@ -83,6 +84,7 @@
 │   ├── devices.json             # 全部 15 款 ZWRT 设备元数据与分组注册表
 │   ├── common.config            # 公共 CI 加速选项（DEVEL/CCACHE/AUTOREMOVE/BPF_TOOLCHAIN_HOST）
 │   ├── zte_f7005mv3.config      # 维护者主力机型 F7005MV3 独立种子配置
+│   ├── zte_f7005mv3-perf.kconfig # F7005MV3+ A53 内核调优测试配置片段（env/kernel-config）
 │   ├── wifi-mt76.config         # MT7916 开源 mt76 驱动配置片段
 │   ├── external-packages.conf   # 外部第三方 OpenWrt 包仓库清单（注入 package/custom/，保持上游 feeds 锁定缓存）
 │   └── optional-packages.config # 在线 APK 源可选包清单（全部 =m）
@@ -152,7 +154,10 @@ gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder \
   -f wifi_driver=mt76 \
   -f publish_apk_repo=false
 
-# 5. 在 dev 分支测试触发
+# 5. 编译 F7005MV3+ A53 内核调优测试变体（不覆盖生产在线 APK 源）
+gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder -f target=zte_f7005mv3-perf
+
+# 6. 在 dev 分支测试触发
 gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder --ref dev -f target=zte_f7005mv3
 
 # 查看构建历史与已发布固件
