@@ -30,11 +30,9 @@ on:
       wifi_driver:
         description: "Wi-Fi driver for MT7916 Wi-Fi boards (ignored for non-Wi-Fi boards)"
         type: choice
-        default: "both"
+        default: "mt76"
         options:
-          - both
           - mt76
-          - mtwifi
           - none
       zwrt_ref:
         description: "Upstream fxfall/ZWRT branch, tag, or commit SHA"
@@ -69,7 +67,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: build-firmware-${{ inputs.target || 'zte_f7005mv3' }}-${{ inputs.wifi_driver || 'both' }}
+  group: build-firmware-${{ inputs.target || 'zte_f7005mv3' }}-${{ inputs.wifi_driver || 'mt76' }}
   cancel-in-progress: false
 
 env:
@@ -119,7 +117,7 @@ jobs:
         id: matrix
         run: |
           TARGET="${{ inputs.target || 'zte_f7005mv3' }}"
-          WIFI_DRIVER="${{ inputs.wifi_driver || 'both' }}"
+          WIFI_DRIVER="${{ inputs.wifi_driver || 'mt76' }}"
           PUBLISH_APK_REPO="${{ inputs.publish_apk_repo }}"
           [ -n "$PUBLISH_APK_REPO" ] || PUBLISH_APK_REPO="true"
           BUILD_IB="${{ inputs.build_imagebuilder || false }}"
@@ -176,7 +174,7 @@ jobs:
         id: plan
         run: |
           TARGET="${{ inputs.target || 'zte_f7005mv3' }}"
-          WIFI_DRIVER="${{ inputs.wifi_driver || 'both' }}"
+          WIFI_DRIVER="${{ inputs.wifi_driver || 'mt76' }}"
           PUBLISH_RELEASE="${{ inputs.publish_release }}"
           [ -n "$PUBLISH_RELEASE" ] || PUBLISH_RELEASE="true"
           PUBLISH_APK_REPO="${{ inputs.publish_apk_repo }}"
@@ -529,13 +527,8 @@ jobs:
             if [ '${WIFI_MODE}' = 'mt76' ]; then
               grep -q '^CONFIG_PACKAGE_kmod-mt7915e=y' .config
               grep -q '^CONFIG_PACKAGE_kmod-mt7916-firmware=y' .config
-              ! grep -q '^CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' .config
+              grep -q '^CONFIG_PACKAGE_zte-wlan-caldata=y' .config
               echo '[OK] Verified open-source mt76 Wi-Fi driver selection.'
-            elif [ '${WIFI_MODE}' = 'mtwifi' ]; then
-              grep -q '^CONFIG_PACKAGE_kmod-zte-mt7916-mtwifi=y' .config
-              grep -q '^CONFIG_PACKAGE_zte-mtwifi-support=y' .config
-              ! grep -q '^CONFIG_PACKAGE_kmod-mt7915e=y' .config
-              echo '[OK] Verified proprietary mtwifi Wi-Fi driver selection.'
             fi
           "
 
@@ -777,7 +770,7 @@ jobs:
             echo ""
             echo "> [!WARNING]"
             echo "> **实机测试声明**：维护者本人**仅持有并实机测试过 \`ZTE ZXHN F7005MV3\` (\`zte_f7005mv3\`)** 一款设备。"
-            echo "> 其余 14 款 ZWRT 机型（含 SR1010 路由、其他无 Wi-Fi 光猫、5 款 MT7916 Wi-Fi 6 光猫的开源 \`mt76\` / 闭源 \`mtwifi\` 固件及 G7715V5 Wi-Fi 7 光猫的内置 \`ath12k\` 固件）均基于上游配置自动云编译产出，**维护者无对应真机、未经实机验证**。刷机前请务必备份原厂关键分区并确认 TTL 救砖方案。"
+            echo "> 其余 14 款 ZWRT 机型（含 SR1010 路由、其他无 Wi-Fi 光猫、5 款 MT7916 Wi-Fi 6 光猫的开源 \`mt76\` 固件及 G7715V5 Wi-Fi 7 光猫的内置 \`ath12k\` 固件）均基于上游配置自动云编译产出，**维护者无对应真机、未经实机验证**。刷机前请务必备份原厂关键分区并确认 TTL 救砖方案。"
             echo ""
             echo "- **Target**: \`${TARGET}\` (Wi-Fi driver mode: \`${WIFI_DRIVER}\`, parallel build jobs: \`${{ needs.plan.outputs.job_count }}\`)"
             echo "- **Upstream ZWRT**: [fxfall/ZWRT@${{ needs.plan.outputs.zwrt_short_sha }}](https://github.com/fxfall/ZWRT/commit/${{ needs.plan.outputs.zwrt_sha }})"
@@ -790,8 +783,7 @@ jobs:
             echo "  - \`*-squashfs-sysupgrade.bin\`（正式持久化/日常升级包；\`zte_g7615\` / \`zte_g7715v5\` 除外）"
             echo "  - \`*-initramfs.itb\`（首次 TTL/TFTP 内存引导/救砖包）"
             echo "  - \`sha256sums.txt\`、\`README.txt\` 与 \`buildinfo/\`"
-            echo "- \`zwrt-<profile>-mt76-<sha>.zip\`：采用开源主线 \`mac80211\` / \`mt76\` 驱动（\`kmod-mt7915e\` + \`kmod-mt7916-firmware\` + \`wpad-openssl\` + \`zte-mtwifi-support\`）。"
-            echo "- \`zwrt-<profile>-mtwifi-<sha>.zip\`：采用 MTK 闭源 \`mt_wifi 7.6.7.3\` 驱动（\`kmod-zte-mt7916-mtwifi\` + \`zte-mtwifi-support\` + \`luci-app-zte-mtwifi\`）。"
+            echo "- \`zwrt-<profile>-mt76-<sha>.zip\`：采用开源主线 \`mac80211\` / \`mt76\` 驱动（\`kmod-mt7915e\` + \`kmod-mt7916-firmware\` + \`wpad-openssl\` + \`zte-wlan-caldata\`）。"
             echo "- \`zwrt-zte_g7715v5-<sha>.zip\`：采用高通 QCN9224 Wi-Fi 7 开源 \`ath12k\` 驱动（上游板型内置 \`kmod-ath12k\` + \`ath12k-firmware-qcn9274\` + \`wpad-openssl\`）。"
             echo "- \`zte_g7615\` 与 \`zte_g7715v5\` 因上游暂缓 \`sysupgrade.bin\` 生成，其整合包内仅含 \`initramfs.itb\` 内存引导镜像。"
             if [ "$DEPLOY_PAGES" = "true" ]; then
@@ -807,7 +799,6 @@ jobs:
               echo '```sh'
               echo "wget -qO /etc/apk/repositories.d/zwrt-builder.list ${PAGES_URL}/zwrt-builder.list && apk update"
               echo '```'
-              echo "> 注：闭源 \`mtwifi\` 固件因内核 Kconfig 差异具有不同 \`vermagic\`，编译时已自动注释其中的 \`targets/...\` 内核模块源，仅保留用户态 / LuCI 源（\`packages/aarch64_cortex-a53/*\`）。"
             fi
             echo ""
             if [ -s release-assets/sha256sums.txt ]; then

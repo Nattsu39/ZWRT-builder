@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Generate an OpenWrt .config seed file for any ZWRT single-device or multi-profile job.
 # Usage:
-#   gen-config.sh --mode <single|multi> --profiles <p1[,p2,...]> --wifi <none|mt76|mtwifi> \
+#   gen-config.sh --mode <single|multi> --profiles <p1[,p2,...]> --wifi <none|mt76> \
 #                 --apk-repo <true|false> --build-ib <true|false> --out <output_path>
 
 MODE=""
@@ -82,9 +82,6 @@ fi
   if [ "$WIFI" = "mt76" ]; then
     echo ""
     cat configs/wifi-mt76.config
-  elif [ "$WIFI" = "mtwifi" ]; then
-    echo ""
-    cat configs/wifi-mtwifi.config
   elif [ "$WIFI" != "none" ]; then
     echo "ERROR: Invalid --wifi '${WIFI}'" >&2
     exit 1

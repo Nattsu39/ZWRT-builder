@@ -6,7 +6,7 @@ Supports:
   - Hardware-isolated batch groups: pon-nowifi, pon-wifi, routers
   - Full build across all ZWRT devices: all
 
-MT7916 Wi-Fi 6 devices support open-source `mt76`, proprietary `mtwifi`, `both`, or `none`.
+MT7916 Wi-Fi 6 devices use open-source `mt76` (or `none` if omitted).
 Built-in Wi-Fi 7 devices (e.g. `zte_g7715v5` with `ath12k`) and non-Wi-Fi devices always use `wifi=none`
 (so neither MT7916 driver fragment is appended).
 """
@@ -26,7 +26,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--devices", required=True, help="Path to configs/devices.json")
     ap.add_argument("--target", required=True, help="Device slug, group, or 'all'")
-    ap.add_argument("--wifi-driver", default="both", choices=("both", "mt76", "mtwifi", "none"))
+    ap.add_argument("--wifi-driver", default="mt76", choices=("mt76", "none"))
     ap.add_argument("--publish-apk-repo", default="true")
     ap.add_argument("--build-ib", default="false")
     args = ap.parse_args()
@@ -40,7 +40,7 @@ def main() -> int:
     wifi_driver = args.wifi_driver
     target = args.target.strip()
 
-    wifi_modes = ["mt76", "mtwifi"] if wifi_driver == "both" else [wifi_driver]
+    wifi_modes = [wifi_driver]
 
     pon_nowifi = [d["slug"] for d in devices if d["group"] == "pon-nowifi"]
     pon_wifi = [d["slug"] for d in devices if d["group"] == "pon-wifi"]
@@ -93,7 +93,7 @@ def main() -> int:
                 apk_repo=False,
             )
         for wm in wifi_modes:
-            tag = "mt76 开源" if wm == "mt76" else ("mtwifi 闭源" if wm == "mtwifi" else "no-wifi")
+            tag = "mt76 开源" if wm == "mt76" else "no-wifi"
             add_job(
                 job_id=f"pon-wifi-{wm}",
                 label=f"PON ONUs with Wi-Fi 6 - {tag} ({len(pon_wifi)} boards) [untested]",
@@ -139,11 +139,10 @@ def main() -> int:
     elif target == "pon-wifi":
         apk_assigned = False
         for wm in wifi_modes:
-            # Never publish standard online APK repo from an mtwifi build (different kernel vermagic)
-            can_apk = want_apk and (wm != "mtwifi") and not apk_assigned
+            can_apk = want_apk and not apk_assigned
             if can_apk:
                 apk_assigned = True
-            tag = "mt76 开源" if wm == "mt76" else ("mtwifi 闭源" if wm == "mtwifi" else "no-wifi")
+            tag = "mt76 开源" if wm == "mt76" else "no-wifi"
             add_job(
                 job_id=f"pon-wifi-{wm}",
                 label=f"PON ONUs with Wi-Fi 6 - {tag} ({len(pon_wifi)} boards) [untested]",
@@ -170,10 +169,10 @@ def main() -> int:
         if dev["wifi"]:
             apk_assigned = False
             for wm in wifi_modes:
-                can_apk = want_apk and (wm != "mtwifi") and not apk_assigned
+                can_apk = want_apk and not apk_assigned
                 if can_apk:
                     apk_assigned = True
-                tag = "mt76 开源" if wm == "mt76" else ("mtwifi 闭源" if wm == "mtwifi" else "no-wifi")
+                tag = "mt76 开源" if wm == "mt76" else "no-wifi"
                 jid = f"{target}-{wm}" if wm != "none" else target
                 add_job(
                     job_id=jid,

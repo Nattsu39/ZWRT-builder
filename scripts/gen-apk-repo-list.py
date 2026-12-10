@@ -101,14 +101,7 @@ def build_repo_lines(
         lines.append(f"{base}/packages/{arch}/{feed}/packages.adb")
 
     target_url = f"{base}/targets/{target_path}/packages/packages.adb"
-    if wifi_mode == "mtwifi":
-        lines.append(
-            "# Target kmod feed disabled on proprietary mtwifi builds (different kernel vermagic);"
-        )
-        lines.append("# userspace and LuCI feeds above remain safe to install.")
-        lines.append(f"# {target_url}")
-    else:
-        lines.append(target_url)
+    lines.append(target_url)
     return lines
 
 
@@ -125,7 +118,7 @@ def verify_against_bin(
     actual_rel_paths: set[str] = set()
 
     target_adb = zwrt_dir / "bin" / "targets" / target_path / "packages" / "packages.adb"
-    if target_adb.is_file() and wifi_mode != "mtwifi":
+    if target_adb.is_file():
         actual_rel_paths.add(f"targets/{target_path}/packages/packages.adb")
 
     arch_dir = zwrt_dir / "bin" / "packages" / arch
@@ -159,7 +152,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--zwrt-dir", required=True, help="Path to ZWRT buildroot directory")
     ap.add_argument("--base-url", required=True, help="GitHub Pages base URL")
-    ap.add_argument("--wifi", default="none", choices=("none", "mt76", "mtwifi"))
+    ap.add_argument("--wifi", default="none", choices=("none", "mt76"))
     ap.add_argument("--target", default="zte/zx279133", help="Target/subtarget path")
     ap.add_argument("--arch", default="aarch64_cortex-a53", help="OpenWrt package architecture")
     ap.add_argument("--config", default="", help="Path to .config (default: <zwrt_dir>/.config)")

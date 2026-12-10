@@ -99,7 +99,7 @@
       "wifi": true,
       "has_sysupgrade": false,
       "tested_by_maintainer": false,
-      "note": "维护者无此真机且上游暂缓 sysupgrade.bin，仅产出 initramfs.itb（支持 mt76/mtwifi）"
+      "note": "维护者无此真机且上游暂缓 sysupgrade.bin，仅产出 initramfs.itb（开源 mt76 驱动）"
     },
     {
       "slug": "zte_g7615av5",
@@ -109,7 +109,7 @@
       "wifi": true,
       "has_sysupgrade": true,
       "tested_by_maintainer": false,
-      "note": "维护者无此真机，未实测（MT7916 Wi-Fi 6，支持 mt76/mtwifi，暂不含 FTTR mini-OLT）"
+      "note": "维护者无此真机，未实测（MT7916 Wi-Fi 6，开源 mt76 驱动，暂不含 FTTR mini-OLT）"
     },
     {
       "slug": "skyworth_sk-d849n-cu",
@@ -119,7 +119,7 @@
       "wifi": true,
       "has_sysupgrade": true,
       "tested_by_maintainer": false,
-      "note": "维护者无此真机，未实测（MT7916 Wi-Fi 6，支持 mt76/mtwifi）"
+      "note": "维护者无此真机，未实测（MT7916 Wi-Fi 6，开源 mt76 驱动）"
     },
     {
       "slug": "zte_f7615uv3b",
@@ -129,7 +129,7 @@
       "wifi": true,
       "has_sysupgrade": true,
       "tested_by_maintainer": false,
-      "note": "维护者无此真机，未实测（MT7916 Wi-Fi 6，支持 mt76/mtwifi，暂不含 FTTR mini-OLT）"
+      "note": "维护者无此真机，未实测（MT7916 Wi-Fi 6，开源 mt76 驱动，暂不含 FTTR mini-OLT）"
     },
     {
       "slug": "zte_g7615v2",
@@ -139,7 +139,7 @@
       "wifi": true,
       "has_sysupgrade": true,
       "tested_by_maintainer": false,
-      "note": "维护者无此真机，未实测（MT7916 Wi-Fi 6，支持 mt76/mtwifi，暂不含 FTTR mini-OLT）"
+      "note": "维护者无此真机，未实测（MT7916 Wi-Fi 6，开源 mt76 驱动，暂不含 FTTR mini-OLT）"
     },
     {
       "slug": "zte_g7715v5",

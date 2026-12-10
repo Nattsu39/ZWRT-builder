@@ -58,8 +58,7 @@ def build_readme(
         wifi_desc = "高通 QCN9224 Wi-Fi 7 开源 ath12k 驱动 (kmod-ath12k + ath12k-firmware-qcn9274 + wpad-openssl，上游板型内置)"
     else:
         wifi_desc = {
-            "mt76": "开源主线 mac80211 / mt76 驱动 (kmod-mt7915e + kmod-mt7916-firmware + wpad-openssl + zte-mtwifi-support)",
-            "mtwifi": "MTK 闭源 mt_wifi 7.6.7.3 驱动 (kmod-zte-mt7916-mtwifi + zte-mtwifi-support + luci-app-zte-mtwifi)",
+            "mt76": "开源主线 mac80211 / mt76 驱动 (kmod-mt7915e + kmod-mt7916-firmware + wpad-openssl + zte-wlan-caldata)",
             "none": "无无线驱动",
         }.get(wifi_mode, wifi_mode)
 
@@ -113,7 +112,7 @@ def main() -> int:
     ap.add_argument("--devices", required=True)
     ap.add_argument("--job-id", required=True)
     ap.add_argument("--profiles", required=True, help="Comma-separated profile slugs")
-    ap.add_argument("--wifi", default="none", choices=("none", "mt76", "mtwifi"))
+    ap.add_argument("--wifi", default="none", choices=("none", "mt76"))
     ap.add_argument("--zwrt-sha", required=True)
     ap.add_argument("--kernel-ver", required=True)
     args = ap.parse_args()
@@ -153,7 +152,7 @@ def main() -> int:
                 print(f"  {item.name}", file=sys.stderr)
             return 1
 
-        suffix = f"-{args.wifi}" if args.wifi in ("mt76", "mtwifi") else ""
+        suffix = f"-{args.wifi}" if args.wifi == "mt76" else ""
         zip_name = f"zwrt-{slug}{suffix}-{short_sha}.zip"
         zip_path = out_dir / zip_name
 
@@ -161,7 +160,7 @@ def main() -> int:
         inner_sums: list[str] = []
         for src in matched:
             inner_name = src.name
-            if args.wifi in ("mt76", "mtwifi"):
+            if args.wifi == "mt76":
                 inner_name = inner_name.replace(f"{slug}-", f"{slug}-{args.wifi}-", 1)
             inner_entries.append((src, inner_name))
             inner_sums.append(f"{sha256_file(src)}  {inner_name}")
@@ -194,7 +193,7 @@ def main() -> int:
 
     # Optionally include ImageBuilder tarball if explicitly enabled
     for ib in sorted(target_dir.glob("*imagebuilder*.tar.*")):
-        dst_name = f"{args.job_id}-{ib.name}" if args.wifi in ("mt76", "mtwifi") else ib.name
+        dst_name = f"{args.job_id}-{ib.name}" if args.wifi == "mt76" else ib.name
         dst_path = out_dir / dst_name
         shutil.copy2(ib, dst_path)
         zip_checksums.append(f"{sha256_file(dst_path)}  {dst_name}")

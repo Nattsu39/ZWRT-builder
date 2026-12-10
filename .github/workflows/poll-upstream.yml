@@ -11,9 +11,9 @@ on:
         type: string
         default: "all"
       wifi_driver:
-        description: "Override wifi_driver for this check (empty = repo var AUTO_BUILD_WIFI_DRIVER or 'both')"
+        description: "Override wifi_driver for this check (empty = repo var AUTO_BUILD_WIFI_DRIVER or 'mt76')"
         type: string
-        default: "both"
+        default: "mt76"
       force_trigger:
         description: "Trigger build-firmware.yml even if this upstream commit was already built/polled"
         type: boolean
@@ -48,7 +48,11 @@ jobs:
 
           WIFI_DRIVER="${{ inputs.wifi_driver }}"
           [ -n "$WIFI_DRIVER" ] || WIFI_DRIVER="${{ vars.AUTO_BUILD_WIFI_DRIVER }}"
-          [ -n "$WIFI_DRIVER" ] || WIFI_DRIVER="both"
+          [ -n "$WIFI_DRIVER" ] || WIFI_DRIVER="mt76"
+          if [ "$WIFI_DRIVER" = "both" ] || [ "$WIFI_DRIVER" = "mtwifi" ]; then
+            echo "[WARN] Legacy wifi_driver='${WIFI_DRIVER}' is no longer supported upstream; normalizing to 'mt76'."
+            WIFI_DRIVER="mt76"
+          fi
 
           UPSTREAM_SHA="$(git ls-remote "$ZWRT_REPO" "refs/heads/${ZWRT_BRANCH}" | awk 'NR==1 {print $1}')"
           if ! printf '%s\n' "$UPSTREAM_SHA" | grep -Eq '^[0-9a-f]{40}$'; then

@@ -1,11 +1,11 @@
 # ZWRT-builder
 
-面向 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)（ImmortalWrt 25.12 + Linux 7.3.7，中兴 ZX279133 / ZX279132 平台）的高速 GitHub Actions 云编译仓库，使用 `ubuntu-24.04` (x86_64) Runner，支持 **全部 15 款 ZWRT 机型**，涵盖 MT7916 Wi-Fi 6 机型的 **开源 `mt76` / 闭源 `mtwifi` 双驱动** 以及 QCN9224 Wi-Fi 7 机型的 **内置开源 `ath12k` 驱动** 构建。
+面向 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)（ImmortalWrt 25.12 + Linux 7.3.7，中兴 ZX279133 / ZX279132 平台）的高速 GitHub Actions 云编译仓库，使用 `ubuntu-24.04` (x86_64) Runner，支持 **全部 15 款 ZWRT 机型**，涵盖 MT7916 Wi-Fi 6 机型的 **开源 `mt76` 驱动** 以及 QCN9224 Wi-Fi 7 机型的 **内置开源 `ath12k` 驱动** 构建。
 
 > [!IMPORTANT]
 > **维护者实机持有声明（请务必阅读）**
 > - 维护者本人**仅持有并实机测试过 `ZTE ZXHN F7005MV3` (`zte_f7005mv3`) 一款设备**。
-> - 其余 14 款机型（含 SR1010 系列路由、其他无 Wi-Fi 光猫、5 款 MT7916 Wi-Fi 6 光猫的开源 `mt76` / 闭源 `mtwifi` 固件，以及 G7715V5 Wi-Fi 7 光猫的内置 `ath12k` 固件）均严格按照上游 `fxfall/ZWRT` 的官方板型与驱动方案自动云编译产出，**维护者无对应真机、未经实机验证**。
+> - 其余 14 款机型（含 SR1010 系列路由、其他无 Wi-Fi 光猫、5 款 MT7916 Wi-Fi 6 光猫的开源 `mt76` 固件，以及 G7715V5 Wi-Fi 7 光猫的内置 `ath12k` 固件）均严格按照上游 `fxfall/ZWRT` 的官方板型与驱动方案自动云编译产出，**维护者无对应真机、未经实机验证**。
 > - 刷写非 `zte_f7005mv3` 固件前，请务必查阅上游 [`docs/README.md`](https://github.com/fxfall/ZWRT/blob/master/docs/README.md) 做好原厂闪存/校准分区备份并确认 TTL 救砖方式。
 
 ---
@@ -23,11 +23,11 @@
 | | `zte_f7015uv3b` | ZTE ZXHN F7015UV3b *(联通)* | 无 | 无真机 / 未实测 | 16M `kernel` + 216M UBI |
 | **DSA 路由器**<br>(`routers`) | `zte_zxslc-sr1010` | ZTE ZXSLC SR1010 *(原厂双槽)* | 无 | 无真机 / 未实测 | RTL8372N DSA，保留原厂双槽 + 共享叠加层 |
 | | `zte_zxslc-sr1010-max` | ZTE ZXSLC SR1010 Max *(单槽 UBI)* | 无 | 无真机 / 未实测 | RTL8372N DSA，16M `kernel` + 106M UBI |
-| **Wi-Fi 6 / 7 光猫**<br>(`pon-wifi`) | `zte_g7615` | ZTE ZXHN G7615 *(ZX279132)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 上游暂缓 `sysupgrade.bin`，仅产 `initramfs.itb` |
-| | `zte_g7615av5` | ZTE ZXHN G7615AV5 *(FTTR 主网关)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 上行 Combo PON，暂不含 FTTR mini-OLT |
-| | `skyworth_sk-d849n-cu` | Skyworth SK-D849N CU *(联通)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 22M `kernel` + 224M UBI |
-| | `zte_f7615uv3b` | ZTE ZXHN F7615UV3b *(联通 FTTR)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 暂不含 FTTR mini-OLT |
-| | `zte_g7615v2` | ZTE ZXHN G7615V2 *(联通 FTTR)* | 开源 `mt76` / 闭源 `mtwifi` | 无真机 / 未实测 | 暂不含 FTTR mini-OLT |
+| **Wi-Fi 6 / 7 光猫**<br>(`pon-wifi`) | `zte_g7615` | ZTE ZXHN G7615 *(ZX279132)* | 开源 `mt76` | 无真机 / 未实测 | 上游暂缓 `sysupgrade.bin`，仅产 `initramfs.itb` |
+| | `zte_g7615av5` | ZTE ZXHN G7615AV5 *(FTTR 主网关)* | 开源 `mt76` | 无真机 / 未实测 | 上行 Combo PON，暂不含 FTTR mini-OLT |
+| | `skyworth_sk-d849n-cu` | Skyworth SK-D849N CU *(联通)* | 开源 `mt76` | 无真机 / 未实测 | 22M `kernel` + 224M UBI |
+| | `zte_f7615uv3b` | ZTE ZXHN F7615UV3b *(联通 FTTR)* | 开源 `mt76` | 无真机 / 未实测 | 暂不含 FTTR mini-OLT |
+| | `zte_g7615v2` | ZTE ZXHN G7615V2 *(联通 FTTR)* | 开源 `mt76` | 无真机 / 未实测 | 暂不含 FTTR mini-OLT |
 | | `zte_g7715v5` | ZTE ZXHN G7715V5 *(移动 FTTR Wi-Fi 7)* | 内置开源 `ath12k` | 无真机 / 未实测 | QCN9224 Wi-Fi 7，上游首阶段全闪存只读，仅产 `initramfs.itb` |
 
 ### 无线驱动与单文件二次打包说明
@@ -35,11 +35,8 @@
 - **每个设备（或无线驱动变体）在 GitHub Release 中仅提供单个 `.zip` 整合包**：
   - 无 Wi-Fi 设备 & 内置单驱动 Wi-Fi 7 设备：`zwrt-<profile>-<short_sha>.zip`（如 `zwrt-zte_f7005mv3-9c7a7060.zip`、`zwrt-zte_g7715v5-9c7a7060.zip`）
   - MT7916 无线设备开源 `mt76`：`zwrt-<profile>-mt76-<short_sha>.zip`
-  - MT7916 无线设备闭源 `mtwifi`：`zwrt-<profile>-mtwifi-<short_sha>.zip`
   - 解压后包含：`*-squashfs-sysupgrade.bin`（`zte_g7615` / `zte_g7715v5` 除外）、`*-initramfs.itb`、`sha256sums.txt`、`README.txt` 与 `buildinfo/`。
-- **MT7916 两种无线驱动在内核层互斥**，本流水线通过 `wifi_driver` 参数支持单独编译或并行同时出包：
-  - **开源 `mt76`**（`configs/wifi-mt76.config`）：`kmod-mt7915e` + `kmod-mt7916-firmware` + `wpad-openssl` + `zte-mtwifi-support`。
-  - **闭源 `mtwifi`**（`configs/wifi-mtwifi.config`）：`kmod-zte-mt7916-mtwifi` + `zte-mtwifi-support` + `luci-app-zte-mtwifi` + `luci-i18n-zte-mtwifi-zh-cn`。
+- **MT7916 无线驱动**（`configs/wifi-mt76.config`）：上游已统一采用开源主线 `mac80211` / `mt76` 驱动（`kmod-mt7915e` + `kmod-mt7916-firmware` + `wpad-openssl` + `zte-wlan-caldata`），可通过 `wifi_driver` 参数选择 `mt76` 或 `none`。
 - **QCN9224 Wi-Fi 7（`zte_g7715v5`）**：上游板型默认内置开源 `ath12k`（`kmod-ath12k` + `ath12k-firmware-qcn9274` + `wpad-openssl`），独立单 Job 编译，不受 `wifi_driver` 选项干扰。
 
 ---
@@ -50,12 +47,11 @@
    - `docker/Dockerfile` 基于 `ubuntu:24.04` 预装全部 OpenWrt / Linux 7.3 / ZWRT 编译依赖（并在镜像构建时做 `gcc`/`clang`/`dtc`/`perl`/`python3` 自检），由 `build-docker-env.yml` 推送至 `ghcr.io/nattsu39/zwrt-build-env:ubuntu24.04`。
    - Runner 先清理宿主机冗余 SDK 释放 ~35 GB 空间，再拉取预构建镜像（约 10–15 秒，省去每个并行 Job 1.5–2.5 分钟的 `apt` 安装与软件源抖动）；容器采用宿主机 `UID:GID` 与相同的 `/workdir/zwrt` 路径挂载，**与预编译工具链缓存 100% 兼容且无 root 权限问题**；若镜像尚未拉通则自动平滑回退到宿主机 `apt` 安装。
 2. **硬件同构分组并行（兼顾速度与严格驱动隔离）**
-   - `target=all` 时自动拆分为最多 **6 个并行 Job**（而非 20 次重复编内核，也绝不混编导致驱动污染）：
+   - `target=all` 时自动拆分为最多 **5 个并行 Job**（而非重复编内核，也绝不混编导致驱动污染）：
      1. `pon-nowifi`：Multi-profile 一次编出 7 款无 Wi-Fi 光猫（含 `zte_f7005mv3`、`zte_f7005tv3`）并发布在线 APK 源；
      2. `zte_zxslc-sr1010` & `zte_zxslc-sr1010-max`：两款 DSA 路由各自独立构建，严格隔离 PON 驱动与 `sr1010-max` 排除的双槽叠加层；
      3. `pon-wifi-mt76`：Multi-profile 一次编出 5 款 MT7916 Wi-Fi 6 光猫的开源 `mt76` 固件；
-     4. `pon-wifi-mtwifi`：Multi-profile 一次编出 5 款 MT7916 Wi-Fi 6 光猫的闭源 `mtwifi` 固件；
-     5. `zte_g7715v5`：独立构建高通 QCN9224 Wi-Fi 7 (`ath12k`) 光猫，严格隔离 MT7916 无线驱动与无 Wi-Fi 光猫根文件系统。
+     4. `zte_g7715v5`：独立构建高通 QCN9224 Wi-Fi 7 (`ath12k`) 光猫，严格隔离 MT7916 无线驱动与无 Wi-Fi 光猫根文件系统。
 3. **工具链单次预构建 + 全局复用**
    - 所有 15 款机型与多无线驱动共享同一份 `staging_dir/{host,toolchain-*}` 预编译工具链缓存（持久化在 `toolchain-cache` prerelease，~156 MB）。
    - `ensure-toolchain` 前置步骤保证仅在缓存未命中时构建并上传一次工具链，避免多 Job 重复编译。
@@ -66,9 +62,9 @@
    - 同时在固件编译阶段通过 `scripts/gen-apk-repo-list.py` 自动将本项目软件源写入固件 `/etc/apk/repositories.d/zwrt-builder.list`（连同签名公钥 `/etc/apk/keys/public-key.pem`）。
    - Pages 首页同时集成：
      - **版本状态卡片**：展示当前编译的 `fxfall/ZWRT` Commit SHA、远程 `fxfall/ZWRT@master` 最新 Commit SHA（实时检测是否落后）以及当前 `ZWRT-builder` 工作流 Commit SHA；
-     - **最新固件下载列表**：自动汇总所有 GitHub Releases 中各机型（及无线 `mt76`/`mtwifi` 变体）的最新 `sysupgrade.bin` / `initramfs.itb` 直链；
+     - **最新固件下载列表**：自动汇总所有 GitHub Releases 中各机型（及无线 `mt76` / `ath12k` 变体）的最新 `sysupgrade.bin` / `initramfs.itb` 直链；
      - **可搜索包目录树**：按目录结构展开所有 `.apk` 与 `packages.adb`，支持关键词筛选、复制直链与**单包直接下载**（每个 Feed 子目录亦生成静态 `index.html` 防 404）。
-   - 仅从标准/无 `mtwifi` 内核任务发布在线源（保证 `kmod-*` 与 `zte_f7005mv3` 的 Linux 7.3.7 `vermagic` 完全匹配）。
+   - 仅从标准无无线或兼容内核任务发布在线源（保证 `kmod-*` 与 `zte_f7005mv3` 的 Linux 7.3.7 `vermagic` 完全匹配）。
 
 ---
 
@@ -78,7 +74,7 @@
 .
 ├── .github/workflows/
 │   ├── build-docker-env.yml # 预构建 Ubuntu 24.04 x86_64 Docker 编译环境（推送至 GHCR）
-│   ├── build-firmware.yml   # 全机型 / 单机型 / 双无线驱动主编译与发布流水线
+│   ├── build-firmware.yml   # 全机型 / 单机型主编译与发布流水线
 │   ├── build-toolchain.yml  # 工具链缓存独立构建 / 每周巡检流水线
 │   └── poll-upstream.yml    # 每小时轮询 fxfall/ZWRT@master 更新并在有新提交时自动触发编译
 ├── docker/
@@ -88,7 +84,6 @@
 │   ├── common.config            # 公共 CI 加速选项（DEVEL/CCACHE/AUTOREMOVE/BPF_TOOLCHAIN_HOST）
 │   ├── zte_f7005mv3.config      # 维护者主力机型 F7005MV3 独立种子配置
 │   ├── wifi-mt76.config         # MT7916 开源 mt76 驱动配置片段
-│   ├── wifi-mtwifi.config       # MT7916 闭源 mtwifi 驱动配置片段
 │   ├── external-packages.conf   # 外部第三方 OpenWrt 包仓库清单（注入 package/custom/，保持上游 feeds 锁定缓存）
 │   └── optional-packages.config # 在线 APK 源可选包清单（全部 =m）
 └── scripts/
@@ -129,28 +124,26 @@ wget -qO /etc/apk/repositories.d/zwrt-builder.list https://nattsu39.github.io/ZW
 apk update
 ```
 
-> 闭源 `mtwifi` 固件因内核配置不同，编译时已自动注释 `/etc/apk/repositories.d/zwrt-builder.list` 中的 `targets/` 内核模块源，仅保留用户态 / LuCI 源，避免误装不兼容的 `kmod-*` 内核模块。
-
 ---
 
 ## 使用方式（`gh` CLI）
 
 > [!NOTE]
-> **自动轮询上游更新**：`poll-upstream.yml` 每小时（`:17` 分）自动检测 `fxfall/ZWRT@master` 是否有新提交；若检测到新提交且当前无进行中的构建，会自动按精确 Commit SHA 触发 `build-firmware.yml`（默认 `target=all`、`wifi_driver=both`），并通过 Actions Cache 去重与 Release 校验避免重复或失败死循环。如需修改自动编译目标，可在 GitHub 仓库 `Settings -> Secrets and variables -> Actions -> Variables` 中设置 `AUTO_BUILD_TARGET` 与 `AUTO_BUILD_WIFI_DRIVER`。
+> **自动轮询上游更新**：`poll-upstream.yml` 每小时（`:17` 分）自动检测 `fxfall/ZWRT@master` 是否有新提交；若检测到新提交且当前无进行中的构建，会自动按精确 Commit SHA 触发 `build-firmware.yml`（默认 `target=all`、`wifi_driver=mt76`），并通过 Actions Cache 去重与 Release 校验避免重复或失败死循环。如需修改自动编译目标，可在 GitHub 仓库 `Settings -> Secrets and variables -> Actions -> Variables` 中设置 `AUTO_BUILD_TARGET` 与 `AUTO_BUILD_WIFI_DRIVER`。
 
 ```bash
 # 1. 默认：编译维护者自持主力机型 F7005MV3 并更新在线 APK 软件源
 gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder
 
-# 2. 一键并行编译全部 15 款 ZWRT 机型（MT7916 无线机型同时产出开源 mt76 + 闭源 mtwifi，G7715V5 产出内置 ath12k）
+# 2. 一键并行编译全部 15 款 ZWRT 机型（MT7916 无线机型产出开源 mt76，G7715V5 产出内置 ath12k）
 gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder \
   -f target=all \
-  -f wifi_driver=both
+  -f wifi_driver=mt76
 
-# 3. 单独编译某款无线机型（可选 both / mt76 / mtwifi / none）
+# 3. 单独编译某款无线机型（可选 mt76 / none）
 gh workflow run build-firmware.yml -R Nattsu39/ZWRT-builder \
   -f target=zte_g7615av5 \
-  -f wifi_driver=both \
+  -f wifi_driver=mt76 \
   -f publish_apk_repo=false
 
 # 4. 仅批量编译无线光猫（5 款 MT7916 开源 mt76 + G7715V5 内置 ath12k）
