@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: ZWRT Perf Opt <dev@openwrt.org>
-Date: Thu, 10 Dec 2026 16:00:00 +0800
+Date: Thu, 10 Dec 2026 17:20:00 +0800
 Subject: [PATCH] crypto: zte: optimize zx279133-ipsec kTLS fragmented SG and PD0 hot path
 
 Eliminate per-record kmalloc(order=3)/kfree_sensitive(16 KiB memzero) and
@@ -10,12 +10,14 @@ bidirectional cache flushes on real GbE kTLS fragmented scatterlists:
    zerocopy_from_iter() pages).
 2. Add a pre-allocated PD0 split DMA bounce pool (128 x 20 KiB WC src +
    cached dst, gracefully scaling down on low-RAM boards) and half-ZC
-   dual-DMA fast paths when either dst (kTLS TX splice) or src is
-   contiguous while the opposite side is fragmented.
+   dual-DMA fast paths when dst is strictly cache-line aligned (avoiding
+   non-coherent DMA_FROM_DEVICE DC CIVAC corruption on kTLS sk_page_frag
+   records packed at unaligned +5/+16406 offsets) or src is contiguous.
+   Skip redundant pre-DMA invalidation on never-dirtied bpool_dst buffers.
 3. Stage PD0 WC descriptors lock-free outside priv->ring_lock, remove
    redundant 128B slot memset under ring_lock, and bypass 1Q-Mux locking
-   on PD0 completion drain whenever no /dev/zx279133-sec or /dev/crypto
-   file descriptors are open.
+   on PD0 completion drain after boot probe whenever no /dev/zx279133-sec
+   or /dev/crypto file descriptors are open.
 4. Expose per-path GCM DMA counters and bounce-pool stats in debugfs.
 
 Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
@@ -150,14 +152,42 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  }
  
  static inline bool zx_can_zerocopy_buf(const struct zx279133_ipsec_dev *priv,
-@@ -1460,15 +1531,185 @@
+@@ -1060,6 +1131,26 @@
+ 	return false;
+ }
+ 
++/*
++ * Non-coherent DMA_FROM_DEVICE writes into a caller-owned destination buffer
++ * MUST be cache-line aligned at both start and end. Otherwise dma_unmap_single
++ * runs DC CIVAC on shared partial boundary lines (e.g. kTLS sk_page_frag
++ * packing consecutive encrypted records at +5 / +16406) and clobbers in-flight
++ * GCM tags or adjacent record headers.
++ */
++static inline bool zx_can_zerocopy_dst(const struct zx279133_ipsec_dev *priv,
++				       const void *va, unsigned int span)
++{
++	unsigned int align;
++
++	if (!va || !span)
++		return false;
++	align = dma_get_cache_alignment();
++	return IS_ALIGNED((unsigned long)va, align) &&
++	       IS_ALIGNED(span, align) &&
++	       (IS_ALIGNED((unsigned long)va, 16U) || priv->hw_unaligned_dma_ok);
++}
++
+ static void zx_ipsec_queue_irq_set_enabled(struct zx279133_ipsec_dev *priv,
+ 					   unsigned int q, bool en)
+ {
+@@ -1460,15 +1551,186 @@
  	put_unaligned_be32(hw->dst_phys, khb + 0x38);
  }
  
 +static inline bool zx_pd0_mux_active(const struct zx279133_ipsec_dev *priv)
 +{
 +	return unlikely(priv->sec_mux_pd0 &&
-+			(atomic_read(&priv->pd1_open_files) > 0 ||
++			(!priv->algs_registered ||
++			 atomic_read(&priv->pd1_open_files) > 0 ||
 +			 atomic_read(&priv->cdev_open_files) > 0 ||
 +			 READ_ONCE(priv->pd0_mux_count) > 0));
 +}
@@ -343,7 +373,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  {
  	void __iomem *desc_io = priv->ring_virt + (u32)slot_idx * ZX_DESC_STRIDE;
  	void __iomem *cstat_io = priv->ring_virt + ZX_CTX_STATIC_OFFSET +
-@@ -1482,19 +1723,9 @@
+@@ -1482,19 +1744,9 @@
  			(u32)slot_idx * ZX_CTX_DYNAMIC_SIZE;
  	u32 key_total = (u32)hw->cipher_key_len + (u32)hw->auth_key_len;
  	u32 src_phys = hw->src_phys;
@@ -363,7 +393,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  	if (!hw->auth_key_len && hw->cipher_key &&
  	    (hw->cipher_key_len == 16U || hw->cipher_key_len == 32U)) {
  		memcpy_toio(cstat_io, hw->cipher_key, hw->cipher_key_len);
-@@ -1535,23 +1766,45 @@
+@@ -1535,23 +1787,45 @@
  	zx_format_pd_khb(desc, pd_phys, cstat_phys, cdyn_phys, src_phys, hw);
  	memcpy_toio(desc_io, desc, sizeof(desc));
  
@@ -415,7 +445,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  
  	return 0;
  }
-@@ -1592,9 +1845,38 @@
+@@ -1592,9 +1866,38 @@
  		kfree(buf);
  }
  
@@ -454,7 +484,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  	if (st->dual_dma) {
  		dma_unmap_single(priv->dev, st->dma_src, st->dma_src_len,
  				 DMA_TO_DEVICE);
-@@ -1610,39 +1892,68 @@
+@@ -1610,39 +1913,68 @@
  				const struct zx_slot_state *prep,
  				const struct zx_hw_desc_req *hw)
  {
@@ -536,7 +566,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  	if (prep->stat_id < ZX_STAT_MAX)
  		atomic64_inc(&priv->stats[prep->stat_id].enqueued);
  	return -EINPROGRESS;
-@@ -1723,9 +2034,18 @@
+@@ -1723,9 +2055,18 @@
  
  		if (!err) {
  			if (st->bounce_buf) {
@@ -558,7 +588,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  				if (st->copy_len)
  					memcpy_to_sglist(req->dst, req->assoclen,
  							 (u8 *)st->bounce_buf + st->assoclen,
-@@ -1741,7 +2061,7 @@
+@@ -1741,7 +2082,7 @@
  						      req->assoclen);
  			}
  		}
@@ -567,7 +597,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  		aead_request_complete(req, err);
  		break;
  	}
-@@ -1763,7 +2083,7 @@
+@@ -1763,7 +2104,7 @@
  		break;
  	}
  	default:
@@ -576,7 +606,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  		break;
  	}
  
-@@ -1920,8 +2240,7 @@
+@@ -1920,8 +2261,7 @@
  				continue;
  			priv->drain_st[claimed] = priv->slots[idx];
  			priv->drain_err[claimed] = raw_err[i];
@@ -586,7 +616,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  			zx_slot_free_locked(priv, idx, dir);
  			claimed++;
  		}
-@@ -2027,7 +2346,7 @@
+@@ -2027,7 +2367,7 @@
  	u32 done_off = dir ? ZX_CTRL_DONE_DEC(0) : ZX_CTRL_DONE_ENC(0);
  	u32 rem = count;
  
@@ -595,7 +625,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  		while (rem > 0) {
  			u32 batch = min_t(u32, rem, ZX_DRAIN_BATCH);
  			u16 raw_idx[ZX_DRAIN_BATCH];
-@@ -2111,7 +2430,7 @@
+@@ -2111,7 +2451,7 @@
  	for (;;) {
  		u32 done_dec, done_enc;
  
@@ -604,7 +634,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  			zx_drain_pd0_mux_ring(priv);
  
  		done_dec = readl(priv->ctrl_base + ZX_CTRL_DONE_DEC(0));
-@@ -3417,6 +3736,7 @@
+@@ -3417,6 +3757,7 @@
  				return -ENOMEM;
  			}
  			prep.dma_dst = prep.dma_src;
@@ -612,7 +642,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  			zc_mapped = true;
  		} else if (req->src == req->dst) {
  			void *pay_va = zx_sg_contiguous_ptr(req->src,
-@@ -3436,6 +3756,7 @@
+@@ -3436,6 +3777,7 @@
  					return -ENOMEM;
  				}
  				prep.dma_dst = prep.dma_src;
@@ -620,20 +650,19 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  				zc_mapped = true;
  			}
  		} else {
-@@ -3445,6 +3766,12 @@
+@@ -3445,6 +3787,11 @@
  			void *dst_pay_va = zx_sg_contiguous_ptr(req->dst,
  								sg_pay_off,
  								pay_out_len);
 +			bool src_ok = zx_can_zerocopy_buf(priv, src_pay_va,
 +							  pay_in_len,
 +							  src_pay_va);
-+			bool dst_ok = zx_can_zerocopy_buf(priv, dst_pay_va,
-+							  pay_out_len,
-+							  dst_pay_va);
++			bool dst_ok = zx_can_zerocopy_dst(priv, dst_pay_va,
++							  pay_out_len);
  
  			if (src_pay_va && src_pay_va == dst_pay_va &&
  			    zx_sg_contiguous_ptr(req->dst, sg_pay_off,
-@@ -3464,12 +3791,9 @@
+@@ -3464,12 +3811,9 @@
  					return -ENOMEM;
  				}
  				prep.dma_dst = prep.dma_src;
@@ -648,7 +677,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  				uintptr_t s_a = (uintptr_t)src_pay_va;
  				uintptr_t d_a = (uintptr_t)dst_pay_va;
  
-@@ -3500,11 +3824,115 @@
+@@ -3500,11 +3844,120 @@
  						memzero_explicit(j0, sizeof(j0));
  						return -ENOMEM;
  					}
@@ -714,10 +743,13 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
 +						memzero_explicit(j0, sizeof(j0));
 +						return -ENOMEM;
 +					}
-+					dma_sync_single_for_device(
-+						priv->dev,
-+						priv->bpool_dst_dma[bidx],
-+						dst_sync, DMA_FROM_DEVICE);
++					/*
++					 * bpool_dst_cpu[bidx] is read-only by
++					 * CPU after boot dma_map_single(), so
++					 * it holds no dirty lines; post-DMA
++					 * dma_sync_single_for_cpu() invalidates
++					 * stale/speculative clean lines.
++					 */
 +					pay_buf_off = 0;
 +					prep.bpool_flags = ZX_BPOOL_DST_ONLY;
 +					prep.bpool_idx = (u16)bidx;
@@ -745,9 +777,11 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
 +
 +				memcpy_from_sglist(wc_src, req->src, sg_pay_off,
 +						   pay_in_len);
-+				dma_sync_single_for_device(
-+					priv->dev, priv->bpool_dst_dma[bidx],
-+					dst_sync, DMA_FROM_DEVICE);
++				/*
++				 * bpool_dst_cpu[bidx] is never dirtied by CPU
++				 * while mapped; post-DMA sync_for_cpu handles
++				 * invalidation before memcpy_to_sglist().
++				 */
 +				pay_buf_off = 0;
 +				prep.bpool_flags = ZX_BPOOL_BOTH;
 +				prep.bpool_idx = (u16)bidx;
@@ -764,7 +798,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  		if (!zc_mapped) {
  			gfp_t gfp = (req->base.flags & CRYPTO_TFM_REQ_MAY_SLEEP) ?
  				    GFP_KERNEL : GFP_ATOMIC;
-@@ -3530,6 +3958,7 @@
+@@ -3530,6 +3983,7 @@
  				return -ENOMEM;
  			}
  			prep.dma_dst = prep.dma_src;
@@ -772,7 +806,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  		}
  	} else {
  		unsigned int buf_len = aad_off + pay_span;
-@@ -3564,6 +3993,7 @@
+@@ -3564,6 +4018,7 @@
  		}
  		prep.dma_dst = prep.dma_src;
  		pay_buf_off = aad_off;
@@ -780,7 +814,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  	}
  
  	hw.khb_flags = dir ? ZX_KHB_CIPHER_ONLY_DEC : ZX_KHB_CIPHER_ONLY_ENC;
-@@ -5069,6 +5499,11 @@
+@@ -5069,6 +5524,11 @@
  	init_waitqueue_head(&ufile->idle_wq);
  	filp->private_data = ufile;
  	atomic_inc(&priv->pd1_open_files);
@@ -792,7 +826,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  	return 0;
  }
  
-@@ -5261,6 +5696,11 @@
+@@ -5261,6 +5721,11 @@
  	atomic_set(&cfile->active_ops, 0);
  	init_waitqueue_head(&cfile->idle_wq);
  	atomic_inc(&priv->cdev_open_files);
@@ -804,7 +838,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  	return cfile;
  }
  
-@@ -8577,6 +9017,17 @@
+@@ -8577,6 +9042,17 @@
  		   READ_ONCE(force_mux_pd0));
  	seq_printf(s, "  pd0_slots_free : %u / %u (sw_enc=%u sw_dec=%u)\n",
  		   free_cnt, ZX_PD0_SLOTS, inf_enc, inf_dec);
@@ -822,7 +856,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  	{
  		u32 q0_in_e = 0, q0_in_d = 0, q0_dn_e = 0, q0_dn_d = 0;
  		u32 q1_in_e = 0, q1_in_d = 0, q1_dn_e = 0, q1_dn_d = 0;
-@@ -8962,6 +9413,7 @@
+@@ -8962,6 +9438,7 @@
  
  	spin_lock_init(&priv->ring_lock);
  	spin_lock_init(&priv->fifo0_lock);
@@ -830,7 +864,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  	spin_lock_init(&priv->pd1_lock);
  	spin_lock_init(&priv->pd1_sess_lock);
  	spin_lock_init(&priv->irq_mask_lock);
-@@ -9141,10 +9593,13 @@
+@@ -9141,10 +9618,13 @@
  			dev_warn(dev, "failed to register TRNG: %d\n", ret);
  	}
  
@@ -844,7 +878,7 @@ Signed-off-by: ZWRT Perf Opt <dev@openwrt.org>
  		if (priv->sec_irq > 0) {
  			devm_free_irq(dev, priv->sec_irq, priv);
  			priv->sec_irq = -1;
-@@ -9260,6 +9715,7 @@
+@@ -9260,6 +9740,7 @@
  	zx279133_ipsec_unregister_algs(priv);
  	WRITE_ONCE(zx_global_dev, NULL);
  	zx_ipsec_quiesce_sec(priv);
