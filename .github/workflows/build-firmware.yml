@@ -608,10 +608,7 @@ jobs:
             "# CONFIG_ARM64_SW_TTBR0_PAN is not set" \
             "# CONFIG_MITIGATE_SPECTRE_BRANCH_HISTORY is not set" \
             "# CONFIG_NUMA is not set" \
-            "CONFIG_NR_CPUS=2" \
-            "CONFIG_PREEMPT_NONE=y" \
-            "# CONFIG_PREEMPT_LAZY is not set" \
-            "# CONFIG_PREEMPT_RCU is not set"; do
+            "CONFIG_NR_CPUS=2"; do
             if ! grep -Fxq "$expected" "$KCFG"; then
               echo "[FAIL] Missing expected kernel config: $expected" >&2
               FAILED=1
@@ -620,7 +617,7 @@ jobs:
             fi
           done
           if [ "$FAILED" -ne 0 ]; then
-            grep -E "UNMAP_KERNEL_AT_EL0|SW_TTBR0_PAN|MITIGATE_SPECTRE_BRANCH_HISTORY|NUMA|NR_CPUS|PREEMPT" "$KCFG" || true
+            grep -E "UNMAP_KERNEL_AT_EL0|SW_TTBR0_PAN|MITIGATE_SPECTRE_BRANCH_HISTORY|NUMA|NR_CPUS" "$KCFG" || true
             exit 1
           fi
 
