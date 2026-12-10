@@ -658,16 +658,17 @@ jobs:
       - name: Verify custom kernel patches applied & built
         if: matrix.kernel_patches != ''
         run: |
-          IPSEC_C="$(find "$ZWRT_DIR/build_dir" -maxdepth 6 -path '*/linux-zte_zx279133/linux-*/drivers/crypto/zte/zx279133-ipsec.c' | head -n1)"
-          IPSEC_O="$(find "$ZWRT_DIR/build_dir" -maxdepth 6 -path '*/linux-zte_zx279133/linux-*/drivers/crypto/zte/zx279133-ipsec.o' | head -n1)"
-          if [ -z "$IPSEC_C" ] || [ ! -f "$IPSEC_C" ]; then
-            echo "ERROR: Could not locate patched zx279133-ipsec.c" >&2
+          KDIR="$(find "$ZWRT_DIR/build_dir" -maxdepth 4 -path '*/linux-zte_zx279133/linux-*/.config' -exec dirname {} \; | head -n1)"
+          IPSEC_C="${KDIR}/drivers/crypto/zte/zx279133-ipsec.c"
+          IPSEC_O="${KDIR}/drivers/crypto/zte/zx279133-ipsec.o"
+          if [ -z "$KDIR" ] || [ ! -f "$IPSEC_C" ]; then
+            echo "ERROR: Could not locate patched zx279133-ipsec.c (KDIR=$KDIR)" >&2
             exit 1
           fi
           grep -q 'zx_bpool_init' "$IPSEC_C"
           grep -q 'gcm_half_dst_zc' "$IPSEC_C"
-          if [ -z "$IPSEC_O" ] || [ ! -f "$IPSEC_O" ]; then
-            echo "ERROR: Compiled zx279133-ipsec.o missing" >&2
+          if [ ! -f "$IPSEC_O" ]; then
+            echo "ERROR: Compiled zx279133-ipsec.o missing ($IPSEC_O)" >&2
             exit 1
           fi
           echo "[OK] Verified zx279133-ipsec optimization patch applied and compiled ($IPSEC_O)."
