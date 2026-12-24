@@ -423,6 +423,7 @@ def render_index_html(meta: dict[str, Any], feeds: list[dict[str, Any]], base_ur
     pre {{ background: var(--bg-alt); border: 1px solid var(--border); border-radius: 8px; padding: .85rem 1rem; overflow-x: auto; font-size: .88rem; position: relative; }}
     .muted {{ color: var(--muted); font-size: .9rem; }}
     .notice {{ background: var(--warn-bg); border: 1px solid var(--warn-bd); border-radius: 8px; padding: .85rem 1rem; margin: 1rem 0; font-size: .94rem; }}
+    .notice-info {{ background: var(--mt76-bg); border: 1px solid #b6d7ff; border-radius: 8px; padding: .75rem 1rem; margin: .75rem 0 1rem; font-size: .94rem; }}
     .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: .85rem; margin: 1rem 0; }}
     .card {{ background: var(--bg-alt); border: 1px solid var(--border); border-radius: 8px; padding: .85rem 1rem; }}
     .card-title {{ font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-bottom: .35rem; font-weight: 600; }}
@@ -489,6 +490,7 @@ def render_index_html(meta: dict[str, Any], feeds: list[dict[str, Any]], base_ur
       <div class="muted">基于 <a href="https://github.com/{esc(upstream_repo)}/tree/{esc(upstream_branch)}">{esc(upstream_repo)}@{esc(upstream_branch)}</a> · ImmortalWrt 25.12 · Linux <code>{esc(meta["kernel_version"])}</code> · <code>aarch64_cortex-a53</code></div>
     </div>
     <div class="toolbar" style="margin:0">
+      <a class="btn btn-dl" href="https://nattsu39.github.io/ZWRT-uboot-builder/">U-Boot 构建站</a>
       <a class="btn" href="https://github.com/{esc(builder_repo)}">GitHub 仓库</a>
       <a class="btn" href="https://github.com/{esc(builder_repo)}/releases">全部 Releases</a>
       <a class="btn" href="https://github.com/{esc(builder_repo)}/actions">Actions 构建记录</a>
@@ -498,6 +500,10 @@ def render_index_html(meta: dict[str, Any], feeds: list[dict[str, Any]], base_ur
   <div class="notice">
     <strong>维护者实机持有声明：</strong>维护者本人<strong>仅持有并实机测试过 <code>ZTE ZXHN F7005MV3</code> (<code>zte_f7005mv3</code>)</strong> 一款设备。
     本仓库同时提供其余 {untested_count} 款 ZWRT 机型（含 SR1010 路由、其他无 Wi-Fi 光猫、{mt76_count} 款 MT7916 Wi-Fi 6 光猫的开源 <code>mt76</code> 驱动固件，以及 G7715V5 Wi-Fi 7 光猫的内置 <code>ath12k</code> 驱动固件），均为基于上游配置的自动云编译构建，<strong>维护者无对应真机且未经实机验证</strong>。刷机前请务必备份原厂闪存/校准分区并确认 TTL 救砖方案。
+  </div>
+
+  <div class="notice-info">
+    <strong>配套 U-Boot 构建：</strong>我们也同时提供 U-Boot 构建与下载，如有需要请访问 <a href="https://nattsu39.github.io/ZWRT-uboot-builder/">https://nattsu39.github.io/ZWRT-uboot-builder/</a>。
   </div>
 
   <!-- 1. Build & Remote Commit SHA Cards -->
