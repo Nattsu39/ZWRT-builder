@@ -102,6 +102,16 @@
       "note": "维护者无此真机，未实测（vid=2，16M kernel + 216M UBI，RTL8226B 2.5G）"
     },
     {
+      "slug": "skyworth_sk-d840l",
+      "name": "Skyworth SK-D840L (中国电信无 Wi-Fi)",
+      "category": "pon-nowifi",
+      "group": "pon-nowifi",
+      "wifi": false,
+      "has_sysupgrade": true,
+      "tested_by_maintainer": false,
+      "note": "维护者无此真机，未实测（vid=5/TDY0A，22M kernel + 224M UBI，RTL8221B 2.5G + 双 USB，保留只读 wlan/parameter tags 校准）"
+    },
+    {
       "slug": "zte_zxslc-sr1010",
       "name": "ZTE ZXSLC SR1010 (原厂双槽)",
       "category": "routers",
@@ -225,13 +235,13 @@
     },
     {
       "slug": "cmdc_dcmg150",
-      "name": "CMDC DCMG150 (中国移动 FTTR Wi-Fi 6, 仅 initramfs)",
+      "name": "CMDC DCMG150 (中国移动 FTTR Wi-Fi 6)",
       "category": "pon-wifi",
       "group": "pon-wifi",
       "wifi": true,
-      "has_sysupgrade": false,
+      "has_sysupgrade": true,
       "tested_by_maintainer": false,
-      "note": "维护者无此真机且上游暂缓 sysupgrade.bin（仅产出 initramfs.itb，zxboot 32M FIT + 185M UBI，MT7916 Wi-Fi 6 开源 mt76，ZX279201 FTTR）"
+      "note": "维护者无此真机，未实测（zxboot 32M FIT + 185M UBI，MT7916 Wi-Fi 6 开源 mt76，ZX279201A FTTR）"
     },
     {
       "slug": "skyworth_sk-d847n",
@@ -303,6 +313,26 @@
       "has_sysupgrade": true,
       "tested_by_maintainer": false,
       "note": "维护者无此真机，未实测（ZX279132 四核，40M 64-bit FIT conf@132SG + 193M UBI，MT7976DN/MT7916AN Wi-Fi 6 开源 mt76）"
+    },
+    {
+      "slug": "cmdc_hx5-fm1pro",
+      "name": "CMDC HX5-FM1Pro (中国移动 FTTR, ZX279132 Syzygy 双 UBI)",
+      "category": "pon-wifi",
+      "group": "pon-wifi",
+      "wifi": true,
+      "has_sysupgrade": true,
+      "tested_by_maintainer": false,
+      "note": "维护者无此真机，未实测（ZX279132 四核，Syzygy M6.17-OPEN 12M 64-bit FIT conf@132SG + 双 UBI，vid=155，MT7916 Wi-Fi 6 开源 mt76，不可与 zte_hx5_fm1pro/zte_g7615 互刷）"
+    },
+    {
+      "slug": "zte_g1615-cmcc",
+      "name": "ZTE ZXHN G1615 CMCC (中国移动 Wi-Fi 6)",
+      "category": "pon-wifi",
+      "group": "pon-wifi",
+      "wifi": true,
+      "has_sysupgrade": true,
+      "tested_by_maintainer": false,
+      "note": "维护者无此真机，未实测（vid=57，16M kernel + 217M UBI，RTL8226B 2.5G + 1G，无 USB，MT7916 Wi-Fi 6 开源 mt76 + zmesh-agent）"
     }
   ]
 }
