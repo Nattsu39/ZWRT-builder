@@ -10,6 +10,9 @@
 
 ---
 
+> [!TIP]
+> **配套 U-Boot 构建**：本项目同时提供 U-Boot 构建与下载，如有需要请访问 [https://nattsu39.github.io/ZWRT-uboot-builder/](https://nattsu39.github.io/ZWRT-uboot-builder/)。
+
 ## 支持的全部 33 款 ZWRT 设备
 
 | 分类 | Target Profile | 机型名称 | 无线驱动支持 | 维护者实测状态 | 备注 |
